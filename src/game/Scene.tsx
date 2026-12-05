@@ -475,9 +475,9 @@ export function DuelScene() {
   const mode = useGame((s) => s.mode);
   const phase = useGame((s) => s.phase);
   const duelIndex = useGame((s) => s.duelIndex);
-  const accent = useGame((s) => DUELS[duelIndex]?.accent ?? "#6ea88a");
-  const title = phase === "title" || phase === "codex";
-  const sky = title ? SKY_STOPS[3] : mode === "practice" ? SKY_STOPS[1] : skyFor(duelIndex);
+  const accent = useGame((s) => (s.mode === "boss" ? "#f3e6d0" : (DUELS[duelIndex]?.accent ?? "#6ea88a")));
+  const title = phase === "title" || phase === "codex" || phase === "ledger";
+  const sky = title ? SKY_STOPS[3] : mode === "boss" ? SKY_STOPS[SKY_STOPS.length - 1] : mode === "practice" ? SKY_STOPS[1] : skyFor(duelIndex);
   const dummy = mode === "practice" && !title;
   return (
     <>
