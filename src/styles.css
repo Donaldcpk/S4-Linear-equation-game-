@@ -292,8 +292,73 @@
   padding-bottom: calc(0.75rem + env(safe-area-inset-bottom));
 }
 .dock > .btn-primary,
-.dock > .grid {
+.dock > .grid,
+.dock > .skill-dock {
   flex: none;
+}
+.skill-dock {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+.skill-bar {
+  display: flex;
+  gap: 0.4rem;
+  overflow-x: auto;
+}
+.skill-btn {
+  min-height: 3.25rem;
+  min-width: 4.6rem;
+  flex: 0 0 auto;
+  border: 1px solid var(--color-line);
+  background: transparent;
+  color: var(--color-parchment);
+  padding: 0.2rem 0.45rem;
+}
+.skill-btn.on {
+  border-color: var(--color-gold);
+  color: var(--color-gold);
+}
+.skill-note {
+  margin: 0;
+  font-size: 0.85rem;
+  color: var(--color-gold);
+}
+.charge-track {
+  height: 0.45rem;
+  background: var(--color-line);
+}
+.charge-fill {
+  height: 100%;
+  background: var(--color-cinnabar);
+}
+.land-hint {
+  pointer-events: auto;
+  position: absolute;
+  z-index: 7;
+  top: 0.6rem;
+  left: 50%;
+  display: flex;
+  width: min(28rem, calc(100% - 1.5rem));
+  transform: translateX(-50%);
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.75rem;
+  border: 1px solid var(--color-gold);
+  background: color-mix(in oklab, var(--color-ink) 92%, transparent);
+  padding: 0.55rem 0.75rem;
+  color: var(--color-parchment);
+}
+.land-hint p {
+  margin: 0;
+  font-size: 0.9rem;
+}
+.land-hint button {
+  min-height: 2.75rem;
+  border: 1px solid var(--color-line);
+  background: transparent;
+  color: var(--color-gold);
+  padding: 0 0.75rem;
 }
 .dock-scroll {
   display: flex;

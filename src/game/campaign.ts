@@ -1,4 +1,5 @@
 import type { PointMark } from "./math";
+import type { BladeSkill } from "./skills";
 
 export type Reveal = "formula" | "graph" | "points" | "flash";
 
@@ -26,6 +27,10 @@ export type Round = {
   item: ItemKind;
   /** Earliest teaching beat. The prompt may show the target equation. */
   teach?: boolean;
+  /** Sword skill this question belongs to. */
+  blade?: BladeSkill;
+  /** Player must select this blade before the answer counts. */
+  requiresSkill?: boolean;
 };
 
 export type Duel = {

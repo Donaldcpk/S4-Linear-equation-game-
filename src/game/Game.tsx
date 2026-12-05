@@ -124,10 +124,42 @@ class SceneBoundary extends Component<{ children: ReactNode }, { failed: boolean
   }
 }
 
+function FinaleCut() {
+  return (
+    <svg className="omen-graph" viewBox="0 0 1000 640" aria-hidden>
+      <line x1="40" y1="560" x2="960" y2="80" stroke="#fff6ea" strokeWidth="18" strokeLinecap="round" />
+      <line x1="40" y1="560" x2="960" y2="80" stroke="#e23b2b" strokeWidth="4" strokeLinecap="round" />
+    </svg>
+  );
+}
+
+function LandscapeHint() {
+  const [portrait, setPortrait] = useState(false);
+  const [hide, setHide] = useState(false);
+  useEffect(() => {
+    const mq = window.matchMedia("(orientation: portrait) and (max-width: 900px)");
+    const apply = () => setPortrait(mq.matches);
+    apply();
+    mq.addEventListener("change", apply);
+    return () => mq.removeEventListener("change", apply);
+  }, []);
+  if (!portrait || hide) return null;
+  return (
+    <div className="land-hint">
+      <p>課堂平板請橫放，劍路才看得全。</p>
+      <button type="button" onClick={() => setHide(true)}>
+        知道了
+      </button>
+    </div>
+  );
+}
+
 export function Game() {
   const phase = useGame((s) => s.phase);
   const flash = useGame((s) => s.flash);
   const skill = useGame((s) => s.skill);
+  const finaleSlash = useGame((s) => s.finaleSlash);
+  const quality = useGame((s) => s.save.quality ?? "fine");
   const pending = useGame((s) => s.pending);
   const slashBand = phase === "slash" ? pending?.grade.band : null;
   const [webgl, setWebgl] = useState(false);
@@ -157,7 +189,7 @@ export function Game() {
   return (
     <div className="game-root">
       <div className="game-canvas">
-        {webgl && (
+        {webgl && quality !== "lite" && (
           <SceneBoundary>
             <Suspense fallback={null}>
               <SceneCanvas />
@@ -173,6 +205,13 @@ export function Game() {
       </div>
       {slashBand && slashBand !== "miss" && <div className={`slash-cut slash-cut-${slashBand}`} />}
       {flash && <div className={`hitflash hitflash-${flash}`} />}
+      <LandscapeHint />
+      {phase === "omen" && finaleSlash && (
+        <div className="omen">
+          <p className="omen-name">最強終式</p>
+          <FinaleCut />
+        </div>
+      )}
       {phase === "omen" && skill && (
         <div className="omen">
           <p className="omen-name">{SKILL_LABEL[skill]}</p>

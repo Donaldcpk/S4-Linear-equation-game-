@@ -1,7 +1,8 @@
 import { BookOpen, Lock, ScrollText, Star, Swords, Volume2, VolumeX } from "lucide-react";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { DUELS, isFinale, ROUND_NAME } from "./campaign";
 import { TIER_LABEL, type Tier } from "./generate";
+import { bossReady, chargeToSlope, skillDef, skillForDuel, unlockedBlades, SKILL_ORDER, type BladeSkill } from "./skills";
 import { GraphSvg, lineOffscreen } from "./GraphSvg";
 import { normalizeClassForm, normalizeClassNo, parseIdentity, studentKey } from "./identity";
 import { attemptsToCsv, ERROR_FOCUS_LABEL, errorFocus, focusHint, formatWhen, ITEM_LABEL } from "./ledger";
@@ -12,6 +13,7 @@ import {
   lineKind,
   parseFormula,
   parseNum,
+  fmt,
   workings,
 } from "./math";
 import { activeDuel, activeRound, useGame, type GameState } from "./store";
@@ -46,10 +48,14 @@ export function Title() {
   const setIdentity = useGame((s) => s.setIdentity);
   const setTier = useGame((s) => s.setTier);
   const startDuel = useGame((s) => s.startDuel);
+  const startBoss = useGame((s) => s.startBoss);
+  const setQuality = useGame((s) => s.setQuality);
+  const quality = useGame((s) => s.save.quality ?? "fine");
   const startPractice = useGame((s) => s.startPractice);
   const openCodex = useGame((s) => s.openCodex);
   const openLedger = useGame((s) => s.openLedger);
   const starsOf = identity ? (progress[studentKey(identity)] ?? {}) : {};
+  const bossOpen = bossReady(starsOf);
   const total = Object.values(starsOf).reduce((a, b) => a + b, 0);
   const [form, setForm] = useState(identity?.classForm ?? "");
   const [no, setNo] = useState(identity ? String(identity.classNo) : "");
@@ -161,6 +167,15 @@ export function Title() {
             <h2 className="font-serif text-xl text-parchment">道場</h2>
             <p className="font-mono text-xs text-mute">三個難度</p>
           </div>
+          <p className="mb-2 font-mono text-xs text-mute">畫面</p>
+          <div role="radiogroup" aria-label="畫面" className="mb-3 grid grid-cols-2 gap-2">
+            <button type="button" className={quality === "fine" ? "chip chip-on w-full" : "chip w-full"} onClick={() => setQuality("fine")}>
+              精緻
+            </button>
+            <button type="button" className={quality === "lite" ? "chip chip-on w-full" : "chip w-full"} onClick={() => setQuality("lite")}>
+              流暢
+            </button>
+          </div>
           <div role="radiogroup" aria-label="道場難度" className="grid grid-cols-3 gap-2">
             {TIERS.map((id) => (
               <button
@@ -203,7 +218,11 @@ export function Title() {
                         {duel.name}
                         <span className="ml-2 text-sm text-gold">{duel.epithet}</span>
                       </span>
-                      <span className="block truncate text-sm text-mute">{duel.blurb}</span>
+                      <span className="block truncate text-sm text-mute">
+                        {duel.blurb}
+                        {stars >= 2 && skillForDuel(duel.id) ? ` · ${skillForDuel(duel.id)?.name}` : ""}
+                        {stars === 1 && skillForDuel(duel.id) ? " · 再一星入劍" : ""}
+                      </span>
                     </span>
                     {unlocked ? <Stars n={stars} /> : <Lock className="size-4 text-mute" />}
                   </button>
@@ -211,8 +230,21 @@ export function Title() {
               );
             })}
           </ol>
+          <button type="button" className="roster mt-2" disabled={!identity || !bossOpen} onClick={startBoss}>
+            <span className="font-mono text-xs text-mute">10</span>
+            <span className="min-w-0 flex-1 text-left">
+              <span className="block font-serif text-lg text-parchment">
+                斷界
+                <span className="ml-2 text-sm text-gold">總試</span>
+              </span>
+              <span className="block truncate text-sm text-mute">
+                {bossOpen ? "八式都在劍上。什麼都會來。" : "八式都兩星，斷界才開。"}
+              </span>
+            </span>
+            {bossOpen ? <Stars n={starsOf.boss ?? 0} /> : <Lock className="size-4 text-mute" />}
+          </button>
         </section>
-        <p className="text-center text-xs text-mute">{DUELS.length}場對決。</p>
+        <p className="text-center text-xs text-mute">{DUELS.length}場對決。斷界另算。</p>
       </div>
     </div>
   );
@@ -295,7 +327,7 @@ function TopBar() {
   const askLeave = useGame((s) => s.askLeave);
   const cancelLeave = useGame((s) => s.cancelLeave);
   const openTitle = useGame((s) => s.openTitle);
-  const duel = DUELS[duelIndex] ?? DUELS[0];
+  const duel = mode === "boss" ? { name: "斷界", epithet: "總試" } : (DUELS[duelIndex] ?? DUELS[0]);
   const practice = mode === "practice";
   return (
     <header className="hud-top">
@@ -309,6 +341,8 @@ function TopBar() {
             {identity ? `${identity.classForm} · ${identity.classNo}號 · ` : ""}
             {practice
               ? `連續一線 ${streak}`
+              : mode === "boss"
+                ? `${ROUND_NAME[roundIndex] ?? ""}　／　三`
               : isFinale(duelIndex)
                 ? `${ROUND_NAME[roundIndex] ?? ""}　／　三　·　連擊 ${combo}/2`
                 : `${ROUND_NAME[roundIndex] ?? ""}　／　三`}
@@ -355,8 +389,15 @@ function Qi({ label, value, tone }: { label: string; value: number; tone: "gold"
 
 function BriefCard() {
   const duelIndex = useGame((s) => s.duelIndex);
+  const mode = useGame((s) => s.mode);
   const beginAim = useGame((s) => s.beginAim);
-  const duel = DUELS[duelIndex] ?? DUELS[0];
+  const identity = useGame((s) => s.identity);
+  const progress = useGame((s) => s.progress);
+  const duel = mode === "boss"
+    ? { epithet: "總試", name: "斷界", blurb: "八式都在劍上。這一戰什麼都會來。", lesson: "認對招，再寫對線。" }
+    : (DUELS[duelIndex] ?? DUELS[0]);
+  const stars = identity ? (progress[studentKey(identity)] ?? {}) : {};
+  const armed = unlockedBlades(stars).length > 0;
   return (
     <div className="brief-wrap">
       <article className="panel">
@@ -364,6 +405,10 @@ function BriefCard() {
         <h2 className="mt-1 font-serif text-4xl text-parchment">{duel.name}</h2>
         <p className="mt-2 text-sm text-mute">{duel.blurb}</p>
         <p className="mt-3 font-mono text-sm text-gold">{duel.lesson}</p>
+        {armed && mode !== "boss" && duelIndex > 0 && (
+          <p className="mt-2 text-sm text-parchment">第三劍會抽一招已經兩星的舊式。先認招。</p>
+        )}
+        {mode === "boss" && <p className="mt-2 text-sm text-parchment">每一劍都要先點對招式。劍會自己找上對手。</p>}
         <button type="button" className="btn-primary mt-4" onClick={beginAim}>
           拔劍
         </button>
@@ -468,7 +513,12 @@ function LiveGraph() {
   const submitGuard = useGame((s) => s.submitGuard);
   const mode = useGame((s) => s.mode);
   const duelLive = useGame(activeDuel);
-  const freeform = mode === "campaign" && Boolean(duelLive.freeform);
+  const blade = useGame((s) => s.blade);
+  const castStroke = useGame((s) => s.castStroke);
+  const freeform =
+    (mode === "campaign" && Boolean(duelLive.freeform) && !round?.requiresSkill) ||
+    (blade === "zhongshi" && round?.blade === "zhongshi");
+  const dragCast = phase === "aim" && blade === "drag" && round?.blade === "drag";
   const flashRound = round?.reveal === "flash" && phase === "aim";
   const now = useNow(Boolean(flashRound));
   const m = parseNum(mText);
@@ -521,8 +571,8 @@ function LiveGraph() {
       draw={guarding ? null : draw}
       playerLive={Boolean(graphPlayer) && !bare}
       plane={!bare}
-      interactive={guarding && !guardResult}
-      onStrokeEnd={submitGuard}
+      interactive={(guarding && !guardResult) || dragCast}
+      onStrokeEnd={dragCast ? castStroke : submitGuard}
     />
   );
 }
@@ -579,6 +629,96 @@ function applyKey(prev: string, key: string, formula: boolean) {
 
 const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "−", "0", ".", "/", "刪"];
 
+function SkillBar() {
+  const mode = useGame((s) => s.mode);
+  const phase = useGame((s) => s.phase);
+  const blade = useGame((s) => s.blade);
+  const charge = useGame((s) => s.charge);
+  const round = useGame(activeRound);
+  const identity = useGame((s) => s.identity);
+  const progress = useGame((s) => s.progress);
+  const selectBlade = useGame((s) => s.selectBlade);
+  const setCharge = useGame((s) => s.setCharge);
+  const setM = useGame((s) => s.setM);
+  const strike = useGame((s) => s.strike);
+  const stars = identity ? (progress[studentKey(identity)] ?? {}) : {};
+  const open = unlockedBlades(stars);
+  const timer = useRef<number | null>(null);
+  const started = useRef(0);
+  if (mode === "practice" || phase !== "aim" || open.length === 0) return null;
+  const need = Boolean(round?.requiresSkill);
+
+  function stopHold() {
+    const held = performance.now() - started.current;
+    if (timer.current != null) window.clearInterval(timer.current);
+    timer.current = null;
+    const state = useGame.getState();
+    if (held > 220 && state.blade === "charge" && state.phase === "aim") state.strike();
+  }
+
+  function startHold(id: BladeSkill) {
+    selectBlade(id);
+    if (skillDef(id).cast !== "charge") return;
+    started.current = performance.now();
+    if (timer.current != null) window.clearInterval(timer.current);
+    timer.current = window.setInterval(() => {
+      const next = Math.min(1, (performance.now() - started.current) / 900);
+      setCharge(next);
+      setM(fmt(chargeToSlope(next)));
+    }, 40);
+  }
+
+  return (
+    <div className="skill-dock">
+    <div className="skill-bar" role="toolbar" aria-label="招式">
+      {SKILL_ORDER.filter((s) => open.includes(s.id)).map((s) => {
+        const on = blade === s.id;
+        return (
+          <button
+            key={s.id}
+            type="button"
+            className={on ? "skill-btn on" : "skill-btn"}
+            aria-pressed={on}
+            onPointerDown={(e) => {
+              if (s.cast !== "charge") return;
+              e.currentTarget.setPointerCapture(e.pointerId);
+              startHold(s.id);
+            }}
+            onPointerUp={() => stopHold()}
+            onPointerCancel={() => {
+              if (timer.current != null) window.clearInterval(timer.current);
+              timer.current = null;
+            }}
+            onClick={() => {
+              if (s.cast === "charge") return;
+              if (on && s.cast === "tap") strike();
+              else {
+                selectBlade(s.id);
+                if (s.id === "xie") setM("1");
+                if (s.id === "heng") setM("0");
+              }
+            }}
+          >
+            <span className="block font-serif text-base">{s.name}</span>
+            <span className="block font-mono text-xs text-mute">{s.wall}</span>
+          </button>
+        );
+      })}
+    </div>
+      {need && !blade && <p className="skill-note">先點對招式。劍會自己找上對手。</p>}
+      {blade && round?.blade && blade !== round.blade && <p className="skill-note">這招對不上。</p>}
+      {blade === "charge" && round?.blade === "charge" && (
+        <div className="charge-wrap">
+          <div className="charge-track">
+            <div className="charge-fill" style={{ width: `${Math.round(charge * 100)}%` }} />
+          </div>
+          <p className="font-mono text-xs text-gold">按住蓄力 · 斜率 {fmt(chargeToSlope(charge))}</p>
+        </div>
+      )}
+    </div>
+  );
+}
+
 function AimDock() {
   const phase = useGame((s) => s.phase);
   const mText = useGame((s) => s.mText);
@@ -603,10 +743,22 @@ function AimDock() {
   const m = parseNum(mText);
   const c = parseNum(cText);
   const kind = lineKind(round);
+  const blade = useGame((s) => s.blade);
+  const charge = useGame((s) => s.charge);
   const duel = useGame(activeDuel);
-  const freeform = mode === "campaign" && Boolean(duel.freeform);
+  const matched = Boolean(blade && round?.blade === blade);
+  const freeform =
+    (mode === "campaign" && Boolean(duel.freeform) && !round?.requiresSkill) || (matched && blade === "zhongshi");
+  const entry: "mc" | "h" | "v" | "c" =
+    matched && blade === "shu" ? "v" : matched && blade === "heng" ? "h" : matched && (blade === "xie" || blade === "charge") ? "c" : kind === "v" ? "v" : kind === "h" ? "h" : "mc";
+  const dragCast = matched && blade === "drag";
+  const needSkill = Boolean(round?.requiresSkill) && blade !== round?.blade;
   const written = parseFormula(mText);
-  const ready = phase === "aim" && (freeform ? written != null : kind === "mc" ? m != null && c != null : c != null);
+  const ready =
+    phase === "aim" &&
+    !needSkill &&
+    !dragCast &&
+    (freeform ? written != null : entry === "mc" ? m != null && c != null : c != null);
   const off =
     kind === "v"
       ? c != null && lineOffscreen(0, 0, c)
@@ -616,14 +768,20 @@ function AimDock() {
   const locked = phase !== "aim";
   const shown = freeform
     ? mText.trim()
-    : kind === "v"
+    : entry === "v"
       ? c != null
         ? formatLine(0, 0, c)
         : "x = k"
-      : kind === "h"
+      : entry === "h"
         ? c != null
           ? formatLine(0, c)
           : "y = c"
+        : entry === "c"
+          ? c != null
+            ? formatEq(blade === "charge" ? chargeToSlope(charge) : 1, c)
+            : blade === "charge"
+              ? "按住蓄力"
+              : "y = x + c"
         : m != null && c != null
           ? formatEq(m, c)
           : "y = mx + c";
@@ -644,13 +802,13 @@ function AimDock() {
   const teach = mode === "campaign" && duelIndex === 0;
 
   function press(key: string) {
-    if (freeform || (kind === "mc" && focus === "m")) setM(applyKey(mText, key, freeform));
+    if (freeform || (entry === "mc" && focus === "m")) setM(applyKey(mText, key, freeform));
     else setC(applyKey(cText, key, false));
   }
 
   let continueLabel = "下一劍";
   if (phase === "exchange" && mode === "practice") continueLabel = "下一式";
-  else if (phase === "exchange" && mode === "campaign") {
+  else if (phase === "exchange" && mode !== "practice") {
     continueLabel = playerQi <= 0 ? "倒下" : "對方出劍";
   }
 
@@ -663,6 +821,7 @@ function AimDock() {
         else if (phase === "exchange") continueRound();
       }}
     >
+      <SkillBar />
       <div className="dock-scroll">
       {round && phase === "aim" && <p className="text-sm leading-relaxed text-parchment">{round.prompt}</p>}
       {teach && phase === "aim" && <p className="coach">輸入數字，就是向對手揮劍。</p>}
@@ -703,8 +862,10 @@ function AimDock() {
             {shown}
           </p>
           {off && <p className="text-center text-sm text-cinnabar">這條線跑出氣幕了。</p>}
-          <div className={kind === "mc" ? "grid grid-cols-2 gap-2" : "grid grid-cols-1 gap-2"}>
-            {kind === "mc" && (
+          {!dragCast && (
+          <>
+          <div className={entry === "mc" ? "grid grid-cols-2 gap-2" : "grid grid-cols-1 gap-2"}>
+            {entry === "mc" && (
               <Field
                 label="斜率 m"
                 value={mText}
@@ -715,7 +876,7 @@ function AimDock() {
               />
             )}
             <Field
-              label={kind === "v" ? "x" : kind === "h" ? "y" : "截距 c"}
+              label={entry === "v" ? "x" : entry === "h" ? "y" : "截距 c"}
               value={cText}
               disabled={locked}
               active={kind !== "mc" || focus === "c"}
@@ -725,7 +886,7 @@ function AimDock() {
           </div>
           <Keypad onKey={press} />
           <div className="flex gap-2 overflow-x-auto">
-            {kind === "mc" && (
+            {entry === "mc" && (
               <button type="button" className={showTriangle ? "chip chip-on" : "chip"} onClick={toggleTriangle}>
                 斜率三角
               </button>
@@ -736,6 +897,9 @@ function AimDock() {
               </button>
             )}
           </div>
+          </>
+          )}
+          {dragCast && <p className="text-center text-sm text-parchment">在氣幕上拖出這一劍。</p>}
         </>
       )}
       {phase === "aim" && freeform && (
@@ -825,9 +989,18 @@ function EndDock() {
   const playerQi = useGame((s) => s.playerQi);
   const history = useGame((s) => s.history);
   const startDuel = useGame((s) => s.startDuel);
+  const startBoss = useGame((s) => s.startBoss);
   const openTitle = useGame((s) => s.openTitle);
+  const identity = useGame((s) => s.identity);
+  const progress = useGame((s) => s.progress);
   const win = phase === "victory";
-  const next = duelIndex + 1 < DUELS.length ? duelIndex + 1 : null;
+  const boss = mode === "boss";
+  const next = !boss && duelIndex + 1 < DUELS.length ? duelIndex + 1 : null;
+  const learned = skillForDuel(duel.id);
+  const starsNow = identity ? (progress[studentKey(identity)] ?? {}) : {};
+  const justArmed = Boolean(win && learned && earned >= 2);
+  const needAnother = Boolean(win && learned && earned < 2);
+  const gateOpen = bossReady(starsNow);
   const reason =
     playerQi <= 0 ? "你的氣盡了。把剛才那幾式再寫一次。" : "三劍過後，對手還站著。看著正解，再來一場。";
   return (
@@ -839,6 +1012,9 @@ function EndDock() {
             <Stars n={earned} />
             <p className="text-sm leading-relaxed text-parchment">{duel.lesson}</p>
             {mode === "campaign" && playerQi >= 80 && <p className="text-sm text-gold">氣幾乎沒損。這就是一線。</p>}
+            {justArmed && learned && <p className="text-sm text-gold">{learned.name}／{learned.wall} 已入劍。</p>}
+            {needAnother && <p className="text-sm text-parchment">一星還未入劍。再戰到兩星。</p>}
+            {justArmed && gateOpen && <p className="text-sm text-gold">八式齊了。斷界已開。</p>}
           </>
         ) : (
           <p className="text-sm leading-relaxed text-parchment">{reason}</p>
@@ -853,10 +1029,14 @@ function EndDock() {
         {win && next == null && <p className="text-center text-sm text-gold">七式已盡。直線在你劍上。</p>}
       </div>
       <div className="grid grid-cols-2 gap-3">
-        <button type="button" className="btn-ghost w-full" onClick={() => startDuel(duelIndex)}>
+        <button type="button" className="btn-ghost w-full" onClick={() => (boss ? startBoss() : startDuel(duelIndex))}>
           再戰
         </button>
-        {win && next != null ? (
+        {win && gateOpen && !boss ? (
+          <button type="button" className="btn-primary" onClick={startBoss}>
+            斷界
+          </button>
+        ) : win && next != null ? (
           <button type="button" className="btn-primary" onClick={() => startDuel(next)}>
             下一場
           </button>

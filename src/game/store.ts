@@ -1,14 +1,24 @@
 import { create } from "zustand";
 import { playHit, playMiss, playSlash, setMuted, unlockAudio } from "./audio";
 import { DUELS, ROUND_NAME, guardSet, isFinale, type Duel, type Round } from "./campaign";
-import { generateDuelRounds, generateGuardPool, generatePractice, type Tier } from "./generate";
+import { generateBossRounds, generateDuelRounds, generateGuardPool, generatePractice, type Tier } from "./generate";
+import {
+  bossReady,
+  chargeToSlope,
+  detectQuality,
+  snapStroke,
+  unlockedBlades,
+  wrongBladeGrade,
+  type BladeSkill,
+} from "./skills";
 import { parseIdentity, studentKey, type StudentIdentity } from "./identity";
 import { clearAttempts, commitAttempt, loadAttempts, makeAttempt, type Attempt } from "./ledger";
 import { dodgeOk, formatLine, grade, gradeVertical, parseFormula, parseNum, SKILL_LABEL, toInput, type Grade, type SkillName, type StrokeLine } from "./math";
 import { runSlash } from "./slashBus";
 
 export type Phase = "title" | "codex" | "ledger" | "brief" | "aim" | "slash" | "omen" | "exchange" | "guard" | "victory" | "defeat";
-export type Mode = "campaign" | "practice";
+export type Mode = "campaign" | "practice" | "boss";
+export type Quality = "fine" | "lite";
 
 export type HistoryRow = {
   yours: string;
@@ -21,6 +31,7 @@ type Save = {
   version: 1;
   stars: Record<string, number>;
   mute: boolean;
+  quality?: Quality;
 };
 
 const KEY = "renshi-save-v1";
@@ -38,7 +49,12 @@ function loadSave(): Save {
     if (!raw) return defaultSave();
     const parsed = JSON.parse(raw) as Partial<Save>;
     if (parsed.version !== 1 || !parsed.stars || typeof parsed.stars !== "object") return defaultSave();
-    return { version: 1, stars: parsed.stars, mute: Boolean(parsed.mute) };
+    return {
+      version: 1,
+      stars: parsed.stars,
+      mute: Boolean(parsed.mute),
+      quality: parsed.quality === "lite" ? "lite" : parsed.quality === "fine" ? "fine" : undefined,
+    };
   } catch {
     return defaultSave();
   }
@@ -121,17 +137,21 @@ function awardStars(s: GameState, duelId: string, stars: number): ProgressMap {
 function recordStrike(s: GameState, pending: NonNullable<GameState["pending"]>, round: Round, g: Grade): Attempt[] {
   if (!s.identity) return s.attempts;
   const practice = s.mode === "practice";
-  const duel = duelOf(s.duelIndex);
+  const duel = s.mode === "boss" ? { id: "boss", name: "斷界" } : duelOf(s.duelIndex);
   const attempt = makeAttempt({
     identity: s.identity,
-    mode: s.mode,
+    mode: practice ? "practice" : "campaign",
     tier: practice ? s.tier : null,
     duelId: practice ? "practice" : duel.id,
     duelName: practice ? "道場" : duel.name,
     roundLabel: practice ? `第${s.history.length + 1}式` : (ROUND_NAME[s.roundIndex] ?? `第${s.roundIndex + 1}劍`),
     item: round.item,
     prompt: round.prompt,
-    studentAnswer: pending.skill ? SKILL_LABEL[pending.skill] : formatLine(pending.m, pending.c, pending.vertical),
+    studentAnswer: pending.wrongBlade
+      ? "招式不對"
+      : pending.skill
+        ? SKILL_LABEL[pending.skill]
+        : formatLine(pending.m, pending.c, pending.vertical),
     correctAnswer: formatLine(round.m, round.c, round.vertical),
     grade: g,
     vertical: round.vertical != null && !pending.skill,
@@ -154,8 +174,11 @@ export type GameState = {
   revealUntil: number;
   hintUsed: boolean;
   lastGrade: Grade | null;
-  pending: { m: number; c: number; vertical?: number; grade: Grade; skill?: SkillName } | null;
+  pending: { m: number; c: number; vertical?: number; grade: Grade; skill?: SkillName; wrongBlade?: boolean } | null;
   skill: SkillName | null;
+  blade: BladeSkill | null;
+  charge: number;
+  finaleSlash: boolean;
   slashT: number;
   slashToken: number;
   practice: Round | null;
@@ -194,7 +217,12 @@ export type GameState = {
   askLeave: () => void;
   cancelLeave: () => void;
   startDuel: (index: number) => void;
+  startBoss: () => void;
   startPractice: () => void;
+  selectBlade: (id: BladeSkill | null) => void;
+  setCharge: (n: number) => void;
+  castStroke: (line: StrokeLine | null) => void;
+  setQuality: (q: Quality) => void;
   beginAim: () => void;
   peek: () => void;
   strike: () => void;
@@ -236,6 +264,9 @@ export const useGame = create<GameState>((set, get) => ({
   lastGrade: null,
   pending: null,
   skill: null,
+  blade: null,
+  charge: 0,
+  finaleSlash: false,
   slashT: 0,
   slashToken: 0,
   practice: null,
@@ -302,7 +333,11 @@ export const useGame = create<GameState>((set, get) => ({
     })),
 
   hydrateSave: () => {
-    const save = loadSave();
+    let save = loadSave();
+    if (!save.quality) {
+      save = { ...save, quality: detectQuality() };
+      persist(save);
+    }
     setMuted(save.mute);
     set((s) => ({
       save,
@@ -312,11 +347,20 @@ export const useGame = create<GameState>((set, get) => ({
     }));
   },
 
+  selectBlade: (id) => set({ blade: id, charge: 0 }),
+  setCharge: (n) => set({ charge: Math.max(0, Math.min(1, n)) }),
+  setQuality: (q) => {
+    const save = { ...get().save, quality: q };
+    persist(save);
+    set({ save });
+  },
+
   startDuel: (index) => {
     const s = get();
     if (!s.identity) return;
     const duel = duelOf(index);
-    const campaignRounds = generateDuelRounds(duel.id);
+    const stars = s.progress[studentKey(s.identity)] ?? {};
+    const campaignRounds = generateDuelRounds(duel.id, Math.random, unlockedBlades(stars));
     const guardPool = generateGuardPool(duel.id, campaignRounds);
     set((prev) => ({
       mode: "campaign",
@@ -343,6 +387,47 @@ export const useGame = create<GameState>((set, get) => ({
       guardDraw: null,
       campaignRounds,
       guardPool,
+      blade: null,
+      charge: 0,
+      finaleSlash: false,
+      slashToken: prev.slashToken + 1,
+    }));
+  },
+
+  startBoss: () => {
+    const s = get();
+    if (!s.identity) return;
+    const stars = s.progress[studentKey(s.identity)] ?? {};
+    if (!bossReady(stars)) return;
+    const campaignRounds = generateBossRounds();
+    const guardPool = generateGuardPool("boss", campaignRounds);
+    set((prev) => ({
+      mode: "boss",
+      phase: "brief",
+      roundIndex: 0,
+      playerQi: 100,
+      enemyQi: 210,
+      mText: "",
+      cText: "",
+      lastGrade: null,
+      pending: null,
+      skill: null,
+      history: [],
+      hintUsed: false,
+      revealUntil: 0,
+      leaving: false,
+      flash: null,
+      earnedStars: 0,
+      combo: 0,
+      guardLines: [],
+      guardStep: 0,
+      guardResult: null,
+      guardDraw: null,
+      campaignRounds,
+      guardPool,
+      blade: null,
+      charge: 0,
+      finaleSlash: false,
       slashToken: prev.slashToken + 1,
     }));
   },
@@ -384,8 +469,23 @@ export const useGame = create<GameState>((set, get) => ({
       cText: "",
       lastGrade: null,
       hintUsed: false,
+      blade: null,
+      charge: 0,
+      finaleSlash: false,
       revealUntil: flash ? Date.now() + 2800 : 0,
     });
+  },
+
+  castStroke: (line) => {
+    const s = get();
+    if (s.phase !== "aim" || !line || s.blade !== "drag") return;
+    const snapped = snapStroke(line);
+    if (snapped.vertical != null) {
+      get().setTexts("0", toInput(snapped.vertical));
+    } else {
+      get().setTexts(toInput(snapped.m), toInput(snapped.c));
+    }
+    get().strike();
   },
 
   peek: () => {
@@ -400,15 +500,44 @@ export const useGame = create<GameState>((set, get) => ({
     if (s.phase !== "aim") return;
     const round = roundOf(s);
     if (!round) return;
-    const duel = duelOf(s.duelIndex);
-    const freeform = s.mode === "campaign" && Boolean(duel.freeform);
+    const duel = s.mode === "boss" ? null : duelOf(s.duelIndex);
+    const expected = round.blade;
+    const forced = Boolean(round.requiresSkill) || s.mode === "boss";
+    const usingBlade = Boolean(s.blade && expected && s.blade === expected);
+    if (forced && s.blade !== expected) {
+      if (!s.blade) return;
+      launchStrike({ m: 0, c: 0, grade: wrongBladeGrade(), wrongBlade: true });
+      return;
+    }
+    const formulaMode = (s.mode === "campaign" && Boolean(duel?.freeform) && !round.requiresSkill) || (usingBlade && s.blade === "zhongshi");
     const c = parseNum(s.cText);
     let m = parseNum(s.mText);
     let vertical: number | undefined;
     let skill: SkillName | undefined;
     let cut = c ?? 0;
     let g: Grade;
-    if (freeform) {
+    if (usingBlade && s.blade === "heng") {
+      if (c === null) return;
+      m = 0;
+      g = round.vertical != null ? gradeVertical(99, round.vertical) : grade(0, c, round.m, round.c);
+    } else if (usingBlade && s.blade === "shu") {
+      if (c === null) return;
+      vertical = c;
+      m = 0;
+      g = round.vertical != null ? gradeVertical(c, round.vertical) : grade(9, 9, round.m, round.c);
+    } else if (usingBlade && s.blade === "xie") {
+      if (c === null) return;
+      m = 1;
+      g = round.vertical != null ? gradeVertical(99, round.vertical) : grade(1, c, round.m, round.c);
+    } else if (usingBlade && s.blade === "charge") {
+      if (c === null) return;
+      m = chargeToSlope(s.charge);
+      g = round.vertical != null ? gradeVertical(99, round.vertical) : grade(m, c, round.m, round.c);
+    } else if (usingBlade && s.blade === "fan") {
+      if (m === null || c === null) return;
+      if (m > 0) m = -m;
+      g = round.vertical != null ? gradeVertical(99, round.vertical) : grade(m, c, round.m, round.c);
+    } else if (formulaMode) {
       const parsed = parseFormula(s.mText);
       if (!parsed) return;
       if (parsed.kind === "skill") {
@@ -449,36 +578,13 @@ export const useGame = create<GameState>((set, get) => ({
       if (m === null || c === null) return;
       g = grade(m, c, round.m, round.c);
     }
-    unlockAudio();
-    const token = s.slashToken + 1;
-    if (skill) {
-      set({
-        phase: "omen",
-        skill,
-        pending: { m: 0, c: 0, grade: g, skill },
-        slashToken: token,
-        slashT: 1,
-        leaving: false,
-      });
-      playSlash();
-      window.setTimeout(() => {
-        if (get().slashToken !== token) return;
-        get().finishSlash();
-      }, 1500);
-      return;
-    }
-    set({
-      phase: "slash",
-      skill: null,
-      pending: { m: m ?? 0, c: cut, vertical, grade: g },
-      slashToken: token,
-      slashT: 0,
-      leaving: false,
-    });
-    playSlash();
-    runSlash(() => {
-      if (get().slashToken !== token) return;
-      get().finishSlash();
+    launchStrike({
+      m: m ?? 0,
+      c: cut,
+      vertical,
+      grade: g,
+      skill,
+      finaleCut: Boolean(usingBlade && s.blade === "zhongshi" && !skill),
     });
   },
 
@@ -504,7 +610,7 @@ export const useGame = create<GameState>((set, get) => ({
         attempts,
         history: [
           ...s.history,
-          { yours: pending.skill ? SKILL_LABEL[pending.skill] : formatLine(pending.m, pending.c, pending.vertical), answer: formatLine(round.m, round.c, round.vertical), band: g.band, score: g.score },
+          { yours: pending.wrongBlade ? "招式不對" : pending.skill ? SKILL_LABEL[pending.skill] : formatLine(pending.m, pending.c, pending.vertical), answer: formatLine(round.m, round.c, round.vertical), band: g.band, score: g.score },
         ],
       });
       window.setTimeout(() => {
@@ -512,7 +618,7 @@ export const useGame = create<GameState>((set, get) => ({
       }, 700);
       return;
     }
-    const finale = isFinale(s.duelIndex);
+    const finale = s.mode === "campaign" && isFinale(s.duelIndex);
     let combo = s.combo;
     let damage = g.damage;
     if (finale) {
@@ -530,6 +636,7 @@ export const useGame = create<GameState>((set, get) => ({
     set({
       phase: "exchange",
       skill: null,
+      finaleSlash: false,
       playerQi,
       enemyQi,
       combo,
@@ -540,7 +647,7 @@ export const useGame = create<GameState>((set, get) => ({
       attempts,
       history: [
         ...s.history,
-        { yours: pending.skill ? SKILL_LABEL[pending.skill] : formatLine(pending.m, pending.c, pending.vertical), answer: formatLine(round.m, round.c, round.vertical), band: g.band, score: g.score },
+        { yours: pending.wrongBlade ? "招式不對" : pending.skill ? SKILL_LABEL[pending.skill] : formatLine(pending.m, pending.c, pending.vertical), answer: formatLine(round.m, round.c, round.vertical), band: g.band, score: g.score },
       ],
     });
     window.setTimeout(() => {
@@ -568,7 +675,7 @@ export const useGame = create<GameState>((set, get) => ({
       return;
     }
     const duelNow = duelOf(s.duelIndex);
-    if (duelNow.freeform && s.enemyQi <= 0) {
+    if (s.mode === "campaign" && duelNow.freeform && s.enemyQi <= 0) {
       const stars = s.playerQi >= 80 ? 3 : s.playerQi >= 45 ? 2 : 1;
       const progress = awardStars(s, duelNow.id, stars);
       set({ phase: "victory", progress, earnedStars: stars });
@@ -612,12 +719,12 @@ export const useGame = create<GameState>((set, get) => ({
       set({ guardStep: s.guardStep + 1, guardResult: null, guardDraw: null });
       return;
     }
-    const duel = duelOf(s.duelIndex);
+    const duelId = s.mode === "boss" ? "boss" : duelOf(s.duelIndex).id;
     const finished = s.roundIndex + 1 >= s.campaignRounds.length;
     if (finished) {
       if (s.enemyQi <= 0) {
         const stars = s.playerQi >= 80 ? 3 : s.playerQi >= 45 ? 2 : 1;
-        const progress = awardStars(s, duel.id, stars);
+        const progress = awardStars(s, duelId, stars);
         set({ phase: "victory", progress, earnedStars: stars, guardResult: null });
       } else {
         set({ phase: "defeat", guardResult: null });
@@ -633,6 +740,9 @@ export const useGame = create<GameState>((set, get) => ({
       cText: "",
       lastGrade: null,
       hintUsed: false,
+      blade: null,
+      charge: 0,
+      finaleSlash: false,
       guardResult: null,
       guardDraw: null,
       revealUntil: upcoming?.reveal === "flash" ? Date.now() + 2800 : 0,
@@ -646,8 +756,78 @@ export function activeRound(
   return roundOf(s);
 }
 
-export function activeDuel(s: Pick<GameState, "duelIndex">): Duel {
+const BOSS_DUEL: Duel = {
+  id: "boss",
+  name: "斷界",
+  epithet: "總試",
+  accent: "#f3e6d0",
+  blurb: "八式都在劍上。這一戰什麼都會來。",
+  lesson: "認對招，再寫對線。",
+  enemyQi: 210,
+};
+
+export function activeDuel(s: Pick<GameState, "mode" | "duelIndex">): Duel {
+  if (s.mode === "boss") return BOSS_DUEL;
   return duelOf(s.duelIndex);
+}
+
+function launchStrike(body: {
+  m: number;
+  c: number;
+  vertical?: number;
+  grade: Grade;
+  skill?: SkillName;
+  wrongBlade?: boolean;
+  finaleCut?: boolean;
+}) {
+  const token = useGame.getState().slashToken + 1;
+  unlockAudio();
+  playSlash();
+  if (body.skill) {
+    useGame.setState({
+      phase: "omen",
+      skill: body.skill,
+      finaleSlash: false,
+      pending: { m: 0, c: 0, grade: body.grade, skill: body.skill },
+      slashToken: token,
+      slashT: 1,
+      leaving: false,
+    });
+    window.setTimeout(() => {
+      if (useGame.getState().slashToken !== token) return;
+      useGame.getState().finishSlash();
+    }, 1500);
+    return;
+  }
+  if (body.finaleCut) {
+    useGame.setState({
+      phase: "omen",
+      skill: null,
+      finaleSlash: true,
+      pending: { m: body.m, c: body.c, vertical: body.vertical, grade: body.grade },
+      slashToken: token,
+      slashT: 1,
+      leaving: false,
+    });
+    window.setTimeout(() => {
+      if (useGame.getState().slashToken !== token) return;
+      useGame.getState().finishSlash();
+    }, 1200);
+    return;
+  }
+  useGame.setState({
+    phase: "slash",
+    skill: null,
+    finaleSlash: false,
+    pending: { m: body.m, c: body.c, vertical: body.vertical, grade: body.grade, wrongBlade: body.wrongBlade },
+    slashToken: token,
+    slashT: 0,
+    leaving: false,
+  });
+  runSlash(() => {
+    if (useGame.getState().slashToken !== token) return;
+    useGame.getState().finishSlash();
+  });
 }
 
 declare global {

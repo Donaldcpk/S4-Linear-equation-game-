@@ -1,4 +1,5 @@
 import type { ItemKind, Round } from "./campaign";
+import { bladeForRound, skillForDuel, type BladeSkill } from "./skills";
 import {
   clipLine,
   fmt,
@@ -137,7 +138,31 @@ export function roundFitsTier(tier: Tier, round: Round): boolean {
   return pool.some((s) => Math.abs(qNum(s) - round.m) < 1e-6);
 }
 
-export function generateDuelRounds(duelId: string, rng: Rng = Math.random): Round[] {
+export function generateDuelRounds(duelId: string, rng: Rng = Math.random, unlocked: BladeSkill[] = []): Round[] {
+  const raw = rawDuelRounds(duelId, rng);
+  return tagRounds(duelId, mixThird(duelId, raw, rng, unlocked));
+}
+
+export function generateBossRounds(rng: Rng = Math.random): Round[] {
+  const skills: BladeSkill[] = ["heng", "shu", "xie", "charge", "fan", "drag", "flash", "zhongshi"];
+  const picked = shuffled(rng, skills).slice(0, 3);
+  const used = new Set<string>();
+  return picked.map((skill) => {
+    const round = roundForBlade(skill, rng, used);
+    used.add(lineKey(round));
+    return round;
+  });
+}
+
+export function roundForBlade(skill: BladeSkill, rng: Rng, avoid: Set<string> = new Set()): Round {
+  const bag = optionsForBlade(skill).filter((r) => validRound(r) && !r.teach && r.ask === "write");
+  const fresh = bag.filter((r) => !avoid.has(lineKey(r)));
+  const pool = fresh.length ? fresh : bag;
+  const base = pool.length ? pick(rng, pool) : fallbackPractice();
+  return { ...base, blade: skill, requiresSkill: true, teach: false };
+}
+
+function rawDuelRounds(duelId: string, rng: Rng): Round[] {
   switch (duelId) {
     case "qingzhu":
       return threeCuts(rng).map((c, i) => horizontalRound(c, (["teach", "read", "plot"] as const)[i]));
@@ -180,6 +205,40 @@ export function generateDuelRounds(duelId: string, rng: Rng = Math.random): Roun
     default:
       return threeCuts(rng).map((c, i) => horizontalRound(c, (["teach", "read", "plot"] as const)[i]));
   }
+}
+
+function tagRounds(duelId: string, rounds: Round[]): Round[] {
+  const own = skillForDuel(duelId);
+  return rounds.map((round) => {
+    if (round.requiresSkill && round.blade) return round;
+    if (duelId === "diyu") return { ...round, blade: "zhongshi" };
+    if (own && duelId !== "wuming") return { ...round, blade: own.id };
+    return { ...round, blade: bladeForRound(round) };
+  });
+}
+
+function mixThird(duelId: string, rounds: Round[], rng: Rng, unlocked: BladeSkill[]): Round[] {
+  if (duelId === "qingzhu" || rounds.length < 3) return rounds;
+  const own = skillForDuel(duelId)?.id;
+  const pool = unlocked.filter((id) => id !== own);
+  if (!pool.length) return rounds;
+  const skill = pick(rng, pool);
+  const avoid = new Set(rounds.map(lineKey));
+  const mixed = roundForBlade(skill, rng, avoid);
+  const next = [...rounds];
+  next[2] = mixed;
+  return next;
+}
+
+function optionsForBlade(skill: BladeSkill): Round[] {
+  if (skill === "heng") return CUTS.map((c) => horizontalRound(c, "read"));
+  if (skill === "shu") return [-3, -2, -1, 1, 2, 3].map((k) => verticalRound(k, "read"));
+  if (skill === "xie") return graphRounds(q(1), "graph", "m1");
+  if (skill === "charge") return [q(1, 2), q(2, 3), q(3, 2), q(2), q(3)].flatMap((m) => graphRounds(m, "graph", "plain"));
+  if (skill === "fan") return [q(-1, 2), q(-2, 3), q(-1), q(-3, 2), q(-2)].flatMap((m) => graphRounds(m, "graph", "plain"));
+  if (skill === "drag") return [q(1), q(-1), q(1, 2), q(2, 3), q(-3, 2)].flatMap((m) => twoPointRounds(m));
+  if (skill === "flash") return [q(2, 3), q(-3, 2), q(2), q(-1)].flatMap((m) => graphRounds(m, "flash", "plain"));
+  return [q(1, 2), q(-2, 3), q(3, 2), q(-1)].flatMap((m) => twoPointRounds(m));
 }
 
 export function generateGuardPool(duelId: string, rounds: Round[], rng: Rng = Math.random): StrokeLine[] {
