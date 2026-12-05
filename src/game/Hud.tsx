@@ -1,7 +1,10 @@
-import { BookOpen, Lock, Star, Swords, Volume2, VolumeX } from "lucide-react";
+import { BookOpen, Lock, ScrollText, Star, Swords, Volume2, VolumeX } from "lucide-react";
 import { useEffect, useState } from "react";
 import { DUELS, isFinale, ROUND_NAME } from "./campaign";
+import { TIER_LABEL, type Tier } from "./generate";
 import { GraphSvg, lineOffscreen } from "./GraphSvg";
+import { normalizeClassForm, normalizeClassNo, parseIdentity, studentKey } from "./identity";
+import { attemptsToCsv, ERROR_FOCUS_LABEL, errorFocus, focusHint, formatWhen, ITEM_LABEL } from "./ledger";
 import {
   BAND_LABEL,
   formatEq,
@@ -34,12 +37,36 @@ function MuteButton() {
   );
 }
 
+const TIERS: Tier[] = ["basic", "mid", "challenge"];
+
 export function Title() {
-  const save = useGame((s) => s.save);
+  const identity = useGame((s) => s.identity);
+  const progress = useGame((s) => s.progress);
+  const tier = useGame((s) => s.tier);
+  const setIdentity = useGame((s) => s.setIdentity);
+  const setTier = useGame((s) => s.setTier);
   const startDuel = useGame((s) => s.startDuel);
   const startPractice = useGame((s) => s.startPractice);
   const openCodex = useGame((s) => s.openCodex);
-  const total = Object.values(save.stars).reduce((a, b) => a + b, 0);
+  const openLedger = useGame((s) => s.openLedger);
+  const starsOf = identity ? (progress[studentKey(identity)] ?? {}) : {};
+  const total = Object.values(starsOf).reduce((a, b) => a + b, 0);
+  const [form, setForm] = useState(identity?.classForm ?? "");
+  const [no, setNo] = useState(identity ? String(identity.classNo) : "");
+  const [formBlur, setFormBlur] = useState(false);
+  const [noBlur, setNoBlur] = useState(false);
+  useEffect(() => {
+    if (!identity) return;
+    setForm(identity.classForm);
+    setNo(String(identity.classNo));
+  }, [identity]);
+  const formOk = normalizeClassForm(form);
+  const noOk = normalizeClassNo(no);
+
+  function commit(nextForm: string, nextNo: string) {
+    setIdentity(parseIdentity(nextForm, nextNo));
+  }
+
   return (
     <div className="scroll-screen">
       <div className="mx-auto flex w-full max-w-lg flex-col gap-6 px-5 py-8">
@@ -62,11 +89,97 @@ export function Title() {
             <BookOpen className="size-4" />
             如何出劍
           </button>
-          <button type="button" className="btn-ghost" onClick={startPractice}>
+          <button type="button" className="btn-ghost" onClick={openLedger}>
+            <ScrollText className="size-4" />
+            本機紀錄
+          </button>
+        </div>
+        <section className="panel w-full" aria-label="報名">
+          <h2 className="font-serif text-xl text-parchment">報名</h2>
+          <p className="mt-1 text-sm text-mute">先寫班別和學號，才能拔劍。紀錄留在這部裝置。</p>
+          <div className="mt-3 grid grid-cols-2 gap-3">
+            <label className="block text-sm text-mute">
+              班別
+              <input
+                className="eq-input mt-1"
+                value={form}
+                autoComplete="off"
+                autoCapitalize="characters"
+                maxLength={4}
+                placeholder="4A"
+                aria-label="班別"
+                aria-invalid={formBlur && form.trim() !== "" && !formOk}
+                onBlur={() => {
+                  setFormBlur(true);
+                  const next = normalizeClassForm(form);
+                  if (next) {
+                    setForm(next);
+                    commit(next, no);
+                  }
+                }}
+                onChange={(e) => {
+                  setForm(e.target.value);
+                  commit(e.target.value, no);
+                }}
+              />
+            </label>
+            <label className="block text-sm text-mute">
+              學號
+              <input
+                className="eq-input mt-1"
+                value={no}
+                inputMode="numeric"
+                autoComplete="off"
+                maxLength={2}
+                placeholder="7"
+                aria-label="學號"
+                aria-invalid={noBlur && no.trim() !== "" && noOk == null}
+                onBlur={() => setNoBlur(true)}
+                onChange={(e) => {
+                  setNo(e.target.value);
+                  commit(form, e.target.value);
+                }}
+              />
+            </label>
+          </div>
+          {formBlur && form.trim() !== "" && !formOk && (
+            <p className="mt-2 text-sm text-cinnabar">班別寫成 4A 這樣。年級 1 到 6，班 A 到 F。</p>
+          )}
+          {noBlur && no.trim() !== "" && noOk == null && (
+            <p className="mt-2 text-sm text-cinnabar">學號是 1 到 40，可以寫 7 或 07。</p>
+          )}
+          {identity ? (
+            <p className="mt-3 font-mono text-sm text-gold">
+              {identity.classForm} · {identity.classNo} 號，可以出劍。
+            </p>
+          ) : (
+            <p className="mt-3 text-sm text-mute">填好班別和學號，武帖和道場才會打開。</p>
+          )}
+        </section>
+        <section>
+          <div className="mb-2 flex items-baseline justify-between">
+            <h2 className="font-serif text-xl text-parchment">道場</h2>
+            <p className="font-mono text-xs text-mute">三個難度</p>
+          </div>
+          <div role="radiogroup" aria-label="道場難度" className="grid grid-cols-3 gap-2">
+            {TIERS.map((id) => (
+              <button
+                key={id}
+                type="button"
+                role="radio"
+                aria-checked={tier === id}
+                className={tier === id ? "chip chip-on w-full" : "chip w-full"}
+                onClick={() => setTier(id)}
+              >
+                {TIER_LABEL[id]}
+              </button>
+            ))}
+          </div>
+          <button type="button" className="btn-ghost mt-3 w-full" disabled={!identity} onClick={startPractice}>
             <Swords className="size-4" />
             道場練習
           </button>
-        </div>
+        </section>
         <section>
           <div className="mb-3 flex items-baseline justify-between">
             <h2 className="font-serif text-xl text-parchment">武帖</h2>
@@ -74,8 +187,8 @@ export function Title() {
           </div>
           <ol className="flex flex-col gap-2">
             {DUELS.map((duel, i) => {
-              const unlocked = i === 0 || (save.stars[DUELS[i - 1].id] ?? 0) > 0;
-              const stars = save.stars[duel.id] ?? 0;
+              const unlocked = Boolean(identity) && (i === 0 || (starsOf[DUELS[i - 1].id] ?? 0) > 0);
+              const stars = starsOf[duel.id] ?? 0;
               return (
                 <li key={duel.id}>
                   <button
@@ -108,6 +221,7 @@ export function Title() {
 export function Codex() {
   const openTitle = useGame((s) => s.openTitle);
   const startDuel = useGame((s) => s.startDuel);
+  const identity = useGame((s) => s.identity);
   const [m, setM] = useState(1);
   const [c, setC] = useState(0);
   return (
@@ -153,9 +267,10 @@ export function Codex() {
             onChange={(e) => setC(Number(e.target.value))}
           />
         </label>
-        <button type="button" className="btn-primary" onClick={() => startDuel(0)}>
+        <button type="button" className="btn-primary" disabled={!identity} onClick={() => startDuel(0)}>
           去會青竹
         </button>
+        {!identity && <p className="text-center text-sm text-mute">回首頁填班別和學號，才能會青竹。</p>}
       </div>
     </div>
   );
@@ -174,6 +289,8 @@ function TopBar() {
   const enemyQi = useGame((s) => s.enemyQi);
   const streak = useGame((s) => s.streak);
   const combo = useGame((s) => s.combo);
+  const tier = useGame((s) => s.tier);
+  const identity = useGame((s) => s.identity);
   const leaving = useGame((s) => s.leaving);
   const askLeave = useGame((s) => s.askLeave);
   const cancelLeave = useGame((s) => s.cancelLeave);
@@ -186,9 +303,10 @@ function TopBar() {
         <div className="min-w-0">
           <p className="truncate font-serif text-lg text-parchment">
             {practice ? "陪練" : duel.name}
-            <span className="ml-2 text-sm text-gold">{practice ? "讀圖" : duel.epithet}</span>
+            <span className="ml-2 text-sm text-gold">{practice ? TIER_LABEL[tier] : duel.epithet}</span>
           </p>
           <p className="font-mono text-xs text-mute">
+            {identity ? `${identity.classForm} · ${identity.classNo}號 · ` : ""}
             {practice
               ? `連續一線 ${streak}`
               : isFinale(duelIndex)
@@ -269,6 +387,7 @@ function targetVisible(s: GameState, now: number) {
   if (!round) return false;
   if (s.phase === "slash" || s.phase === "exchange" || s.phase === "victory" || s.phase === "defeat") return true;
   if (s.phase !== "aim") return false;
+  if (round.ask === "plot") return false;
   if (round.reveal === "formula" || round.reveal === "graph") return true;
   if (round.reveal === "flash") return now < s.revealUntil;
   return false;
@@ -347,7 +466,9 @@ function LiveGraph() {
   const guardResult = useGame((s) => s.guardResult);
   const guardDraw = useGame((s) => s.guardDraw);
   const submitGuard = useGame((s) => s.submitGuard);
-  const freeform = Boolean(useGame(activeDuel).freeform);
+  const mode = useGame((s) => s.mode);
+  const duelLive = useGame(activeDuel);
+  const freeform = mode === "campaign" && Boolean(duelLive.freeform);
   const flashRound = round?.reveal === "flash" && phase === "aim";
   const now = useNow(Boolean(flashRound));
   const m = parseNum(mText);
@@ -456,7 +577,7 @@ function applyKey(prev: string, key: string, formula: boolean) {
   return prev + key;
 }
 
-const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "−", "0", ".", "刪"];
+const KEYS = ["1", "2", "3", "4", "5", "6", "7", "8", "9", "−", "0", ".", "/", "刪"];
 
 function AimDock() {
   const phase = useGame((s) => s.phase);
@@ -483,7 +604,7 @@ function AimDock() {
   const c = parseNum(cText);
   const kind = lineKind(round);
   const duel = useGame(activeDuel);
-  const freeform = Boolean(duel.freeform);
+  const freeform = mode === "campaign" && Boolean(duel.freeform);
   const written = parseFormula(mText);
   const ready = phase === "aim" && (freeform ? written != null : kind === "mc" ? m != null && c != null : c != null);
   const off =
@@ -558,6 +679,9 @@ function AimDock() {
             <span className="ml-3 font-mono text-sm text-gold">準度 {last.score}</span>
           </p>
           <p className="text-sm leading-relaxed text-parchment">{last.comment}</p>
+          {focusHint(errorFocus(last, round.vertical != null)) && (
+            <p className="text-sm text-gold">{focusHint(errorFocus(last, round.vertical != null))}</p>
+          )}
           {mode === "campaign" && (
             <p className="font-mono text-xs text-mute">
               敵氣 −{last.damage}　你的氣 −{last.counter}
@@ -739,6 +863,130 @@ function EndDock() {
         ) : (
           <button type="button" className="btn-primary" onClick={openTitle}>
             {win && next == null ? "回府" : "武帖"}
+          </button>
+        )}
+      </div>
+    </div>
+  );
+}
+
+export function LedgerScreen() {
+  const attempts = useGame((s) => s.attempts);
+  const openTitle = useGame((s) => s.openTitle);
+  const clearLedger = useGame((s) => s.clearLedger);
+  const [filter, setFilter] = useState("all");
+  const [confirmClear, setConfirmClear] = useState(false);
+  const [note, setNote] = useState("");
+  const forms = Array.from(new Set(attempts.map((row) => row.classForm))).sort();
+  const rows = filter === "all" ? attempts : attempts.filter((row) => row.classForm === filter);
+  const recent = [...rows].reverse().slice(0, 40);
+
+  function download() {
+    const csv = attemptsToCsv(rows);
+    const blob = new Blob([csv], { type: "text/csv;charset=utf-8" });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement("a");
+    link.href = url;
+    link.download = "刃式紀錄.csv";
+    link.click();
+    URL.revokeObjectURL(url);
+    setNote("已匯出這部裝置上的紀錄。");
+  }
+
+  async function copyCsv() {
+    try {
+      await navigator.clipboard.writeText(attemptsToCsv(rows));
+      setNote("已複製。可貼到試算表。");
+    } catch {
+      setNote("這部裝置不讓複製。請改用匯出。");
+    }
+  }
+
+  return (
+    <div className="scroll-screen">
+      <div className="mx-auto flex w-full max-w-lg flex-col gap-4 px-5 py-6">
+        <div className="flex items-center justify-between gap-3">
+          <h2 className="font-serif text-3xl text-parchment">本機紀錄</h2>
+          <button type="button" className="btn-ghost" onClick={openTitle}>
+            返回
+          </button>
+        </div>
+        <p className="text-sm leading-relaxed text-mute">
+          班別、學號和每一劍的結果只留在這部裝置，不會上傳。老師可匯出 CSV，再放到學校自己的系統。
+        </p>
+        <label className="block text-sm text-mute">
+          只看班別
+          <select
+            className="eq-input mt-1"
+            aria-label="篩選班別"
+            value={filter}
+            onChange={(e) => setFilter(e.target.value)}
+          >
+            <option value="all">全部</option>
+            {forms.map((form) => (
+              <option key={form} value={form}>
+                {form}
+              </option>
+            ))}
+          </select>
+        </label>
+        <p className="font-mono text-xs text-mute">
+          {rows.length} 筆{rows.length > recent.length ? `，下面列出最近 ${recent.length} 筆` : ""}
+        </p>
+        {recent.length === 0 ? (
+          <p className="font-serif text-lg text-parchment">這部裝置還沒有出劍紀錄。</p>
+        ) : (
+          <ul className="flex flex-col gap-2">
+            {recent.map((row) => (
+              <li key={row.id} className="border border-line bg-ink px-3 py-2">
+                <p className="font-mono text-xs text-mute">
+                  {formatWhen(row.at)} · {row.classForm} {row.classNo}號 · {row.mode === "campaign" ? "武帖" : "道場"}
+                  {row.tier ? ` · ${TIER_LABEL[row.tier]}` : ""} · {row.duelName} · {row.roundLabel}
+                </p>
+                <p className="mt-1 text-sm text-parchment">{row.prompt}</p>
+                <p className="mt-1 font-mono text-xs text-gold">
+                  {ITEM_LABEL[row.item]} · {BAND_LABEL[row.band]} · 準度 {row.score} · {ERROR_FOCUS_LABEL[row.errorFocus]}
+                  {row.assessed ? "" : " · 非評核"}
+                </p>
+                <p className="mt-1 text-xs text-mute">
+                  你的式 {row.studentAnswer} · 正解 {row.correctAnswer}
+                </p>
+              </li>
+            ))}
+          </ul>
+        )}
+        {note && <p className="text-sm text-gold">{note}</p>}
+        <div className="grid grid-cols-2 gap-3">
+          <button type="button" className="btn-primary" disabled={rows.length === 0} onClick={download}>
+            匯出
+          </button>
+          <button type="button" className="btn-ghost" disabled={rows.length === 0} onClick={() => void copyCsv()}>
+            複製
+          </button>
+        </div>
+        {confirmClear ? (
+          <div className="flex flex-col gap-2">
+            <p className="text-sm text-parchment">會清掉這部裝置上全部出劍紀錄。星級還在。</p>
+            <div className="grid grid-cols-2 gap-3">
+              <button
+                type="button"
+                className="btn-ghost"
+                onClick={() => {
+                  clearLedger();
+                  setConfirmClear(false);
+                  setNote("紀錄已清掉。");
+                }}
+              >
+                確定清除
+              </button>
+              <button type="button" className="btn-ghost" onClick={() => setConfirmClear(false)}>
+                留下
+              </button>
+            </div>
+          </div>
+        ) : (
+          <button type="button" className="btn-ghost" disabled={attempts.length === 0} onClick={() => setConfirmClear(true)}>
+            清除本機紀錄
           </button>
         )}
       </div>

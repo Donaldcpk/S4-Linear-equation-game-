@@ -1,10 +1,13 @@
 import { create } from "zustand";
 import { playHit, playMiss, playSlash, setMuted, unlockAudio } from "./audio";
-import { DUELS, guardSet, isFinale, type Duel, type Round } from "./campaign";
-import { clipLine, dodgeOk, formatLine, grade, gradeVertical, parseFormula, parseNum, SKILL_LABEL, toInput, type Grade, type SkillName, type StrokeLine } from "./math";
+import { DUELS, ROUND_NAME, guardSet, isFinale, type Duel, type Round } from "./campaign";
+import { generateDuelRounds, generateGuardPool, generatePractice, type Tier } from "./generate";
+import { parseIdentity, studentKey, type StudentIdentity } from "./identity";
+import { clearAttempts, commitAttempt, loadAttempts, makeAttempt, type Attempt } from "./ledger";
+import { dodgeOk, formatLine, grade, gradeVertical, parseFormula, parseNum, SKILL_LABEL, toInput, type Grade, type SkillName, type StrokeLine } from "./math";
 import { runSlash } from "./slashBus";
 
-export type Phase = "title" | "codex" | "brief" | "aim" | "slash" | "omen" | "exchange" | "guard" | "victory" | "defeat";
+export type Phase = "title" | "codex" | "ledger" | "brief" | "aim" | "slash" | "omen" | "exchange" | "guard" | "victory" | "defeat";
 export type Mode = "campaign" | "practice";
 
 export type HistoryRow = {
@@ -21,6 +24,10 @@ type Save = {
 };
 
 const KEY = "renshi-save-v1";
+const STUDENT_KEY = "renshi-student-v1";
+const PROGRESS_KEY = "renshi-progress-v1";
+
+export type ProgressMap = Record<string, Record<string, number>>;
 
 const defaultSave = (): Save => ({ version: 1, stars: {}, mute: false });
 
@@ -45,29 +52,92 @@ function persist(save: Save) {
   }
 }
 
-function makePractice(prev?: Round | null): Round {
-  if (Math.random() < 0.25) {
-    const xs = [-3, -2, -1, 1, 2, 3];
-    const x = xs[Math.floor(Math.random() * xs.length)] ?? 1;
-    if (prev?.vertical !== x) {
-      return { m: 0, c: 0, vertical: x, reveal: "graph", prompt: "垂直線。" };
+function loadIdentity(): StudentIdentity | null {
+  if (typeof localStorage === "undefined") return null;
+  try {
+    const raw = localStorage.getItem(STUDENT_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { classForm?: string; classNo?: number };
+    if (typeof parsed.classForm !== "string" || typeof parsed.classNo !== "number") return null;
+    return parseIdentity(parsed.classForm, String(parsed.classNo));
+  } catch {
+    return null;
+  }
+}
+
+function persistIdentity(id: StudentIdentity | null) {
+  if (typeof localStorage === "undefined") return;
+  try {
+    if (!id) localStorage.removeItem(STUDENT_KEY);
+    else localStorage.setItem(STUDENT_KEY, JSON.stringify(id));
+  } catch {
+    /* private mode */
+  }
+}
+
+function loadProgress(): ProgressMap {
+  if (typeof localStorage === "undefined") return {};
+  try {
+    const raw = localStorage.getItem(PROGRESS_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    const out: ProgressMap = {};
+    for (const [key, value] of Object.entries(parsed)) {
+      if (!value || typeof value !== "object" || Array.isArray(value)) continue;
+      const stars: Record<string, number> = {};
+      for (const [duelId, n] of Object.entries(value)) {
+        if (typeof n === "number" && Number.isFinite(n)) stars[duelId] = n;
+      }
+      out[key] = stars;
     }
+    return out;
+  } catch {
+    return {};
   }
-  const slopes = [-2, -1.5, -1, -0.5, 0, 0.5, 1, 1.5, 2, 3];
-  const cuts = [-2, -1, 0, 1, 2];
-  for (let k = 0; k < 24; k++) {
-    const m = slopes[Math.floor(Math.random() * slopes.length)] ?? 1;
-    const c = cuts[Math.floor(Math.random() * cuts.length)] ?? 0;
-    if (prev && prev.vertical == null && m === prev.m && c === prev.c) continue;
-    if (!clipLine(m, c)) continue;
-    return {
-      m,
-      c,
-      reveal: "graph",
-      prompt: Math.abs(m) < 1e-9 ? "水平線。" : "讀青線。",
-    };
+}
+
+function persistProgress(progress: ProgressMap) {
+  if (typeof localStorage === "undefined") return;
+  try {
+    localStorage.setItem(PROGRESS_KEY, JSON.stringify(progress));
+  } catch {
+    /* private mode */
   }
-  return { m: 1, c: 0, reveal: "graph", prompt: "讀青線。" };
+}
+
+function awardStars(s: GameState, duelId: string, stars: number): ProgressMap {
+  if (!s.identity) return s.progress;
+  const key = studentKey(s.identity);
+  const prevMap = s.progress[key] ?? {};
+  const progress = {
+    ...s.progress,
+    [key]: { ...prevMap, [duelId]: Math.max(prevMap[duelId] ?? 0, stars) },
+  };
+  persistProgress(progress);
+  return progress;
+}
+
+function recordStrike(s: GameState, pending: NonNullable<GameState["pending"]>, round: Round, g: Grade): Attempt[] {
+  if (!s.identity) return s.attempts;
+  const practice = s.mode === "practice";
+  const duel = duelOf(s.duelIndex);
+  const attempt = makeAttempt({
+    identity: s.identity,
+    mode: s.mode,
+    tier: practice ? s.tier : null,
+    duelId: practice ? "practice" : duel.id,
+    duelName: practice ? "道場" : duel.name,
+    roundLabel: practice ? `第${s.history.length + 1}式` : (ROUND_NAME[s.roundIndex] ?? `第${s.roundIndex + 1}劍`),
+    item: round.item,
+    prompt: round.prompt,
+    studentAnswer: pending.skill ? SKILL_LABEL[pending.skill] : formatLine(pending.m, pending.c, pending.vertical),
+    correctAnswer: formatLine(round.m, round.c, round.vertical),
+    grade: g,
+    vertical: round.vertical != null && !pending.skill,
+    assessed: !pending.skill,
+  });
+  return commitAttempt(s.attempts, attempt);
 }
 
 export type GameState = {
@@ -97,6 +167,12 @@ export type GameState = {
   guardDraw: StrokeLine | null;
   history: HistoryRow[];
   save: Save;
+  identity: StudentIdentity | null;
+  tier: Tier;
+  campaignRounds: Round[];
+  guardPool: StrokeLine[];
+  attempts: Attempt[];
+  progress: ProgressMap;
   leaving: boolean;
   flash: Grade["band"] | null;
   earnedStars: number;
@@ -109,7 +185,11 @@ export type GameState = {
   toggleTriangle: () => void;
   toggleMute: () => void;
   openCodex: () => void;
+  openLedger: () => void;
   openTitle: () => void;
+  setIdentity: (id: StudentIdentity | null) => void;
+  setTier: (tier: Tier) => void;
+  clearLedger: () => void;
   hydrateSave: () => void;
   askLeave: () => void;
   cancelLeave: () => void;
@@ -128,9 +208,14 @@ function duelOf(index: number): Duel {
   return DUELS[index] ?? DUELS[0];
 }
 
-function roundOf(s: { mode: Mode; duelIndex: number; roundIndex: number; practice: Round | null }): Round | null {
+function roundOf(s: {
+  mode: Mode;
+  roundIndex: number;
+  practice: Round | null;
+  campaignRounds: Round[];
+}): Round | null {
   if (s.mode === "practice") return s.practice;
-  return duelOf(s.duelIndex).rounds[s.roundIndex] ?? null;
+  return s.campaignRounds[s.roundIndex] ?? null;
 }
 
 const initial = defaultSave();
@@ -162,6 +247,12 @@ export const useGame = create<GameState>((set, get) => ({
   guardDraw: null,
   history: [],
   save: initial,
+  identity: null,
+  tier: "basic",
+  campaignRounds: [],
+  guardPool: [],
+  attempts: [],
+  progress: {},
   leaving: false,
   flash: null,
   earnedStars: 0,
@@ -193,6 +284,13 @@ export const useGame = create<GameState>((set, get) => ({
   },
 
   openCodex: () => set({ phase: "codex", leaving: false }),
+  openLedger: () => set({ phase: "ledger", leaving: false }),
+  setIdentity: (id) => {
+    persistIdentity(id);
+    set({ identity: id });
+  },
+  setTier: (tier) => set({ tier }),
+  clearLedger: () => set({ attempts: clearAttempts() }),
 
   openTitle: () =>
     set((s) => ({
@@ -206,12 +304,21 @@ export const useGame = create<GameState>((set, get) => ({
   hydrateSave: () => {
     const save = loadSave();
     setMuted(save.mute);
-    set({ save });
+    set((s) => ({
+      save,
+      attempts: loadAttempts(),
+      progress: loadProgress(),
+      identity: s.identity ?? loadIdentity(),
+    }));
   },
 
   startDuel: (index) => {
+    const s = get();
+    if (!s.identity) return;
     const duel = duelOf(index);
-    set((s) => ({
+    const campaignRounds = generateDuelRounds(duel.id);
+    const guardPool = generateGuardPool(duel.id, campaignRounds);
+    set((prev) => ({
       mode: "campaign",
       phase: "brief",
       duelIndex: index,
@@ -234,15 +341,20 @@ export const useGame = create<GameState>((set, get) => ({
       guardStep: 0,
       guardResult: null,
       guardDraw: null,
-      slashToken: s.slashToken + 1,
+      campaignRounds,
+      guardPool,
+      slashToken: prev.slashToken + 1,
     }));
   },
 
-  startPractice: () =>
-    set((s) => ({
+  startPractice: () => {
+    const s = get();
+    if (!s.identity) return;
+    const practice = generatePractice(s.tier, null);
+    set((prev) => ({
       mode: "practice",
       phase: "aim",
-      practice: makePractice(null),
+      practice,
       roundIndex: 0,
       playerQi: 100,
       enemyQi: 100,
@@ -256,11 +368,12 @@ export const useGame = create<GameState>((set, get) => ({
       guardLines: [],
       guardResult: null,
       hintUsed: false,
-      revealUntil: 0,
+      revealUntil: practice.reveal === "flash" ? Date.now() + 2800 : 0,
       leaving: false,
       flash: null,
-      slashToken: s.slashToken + 1,
-    })),
+      slashToken: prev.slashToken + 1,
+    }));
+  },
 
   beginAim: () => {
     const round = roundOf(get());
@@ -288,13 +401,14 @@ export const useGame = create<GameState>((set, get) => ({
     const round = roundOf(s);
     if (!round) return;
     const duel = duelOf(s.duelIndex);
+    const freeform = s.mode === "campaign" && Boolean(duel.freeform);
     const c = parseNum(s.cText);
     let m = parseNum(s.mText);
     let vertical: number | undefined;
     let skill: SkillName | undefined;
     let cut = c ?? 0;
     let g: Grade;
-    if (duel.freeform) {
+    if (freeform) {
       const parsed = parseFormula(s.mText);
       if (!parsed) return;
       if (parsed.kind === "skill") {
@@ -378,14 +492,16 @@ export const useGame = create<GameState>((set, get) => ({
       if (g.band === "perfect") playHit(true);
       else if (g.band === "miss") playMiss();
       else playHit(false);
+      const attempts = recordStrike(s, pending, round, g);
       set({
         phase: "exchange",
-      skill: null,
+        skill: null,
         lastGrade: g,
         pending: null,
         slashT: 1,
         streak: g.band === "perfect" ? s.streak + 1 : 0,
         flash: g.band,
+        attempts,
         history: [
           ...s.history,
           { yours: pending.skill ? SKILL_LABEL[pending.skill] : formatLine(pending.m, pending.c, pending.vertical), answer: formatLine(round.m, round.c, round.vertical), band: g.band, score: g.score },
@@ -410,6 +526,7 @@ export const useGame = create<GameState>((set, get) => ({
     const enemyQi = Math.max(0, s.enemyQi - damage);
     if (g.band === "miss") playMiss();
     else playHit(g.band === "perfect");
+    const attempts = recordStrike(s, pending, round, g);
     set({
       phase: "exchange",
       skill: null,
@@ -420,6 +537,7 @@ export const useGame = create<GameState>((set, get) => ({
       pending: null,
       slashT: 1,
       flash: g.band,
+      attempts,
       history: [
         ...s.history,
         { yours: pending.skill ? SKILL_LABEL[pending.skill] : formatLine(pending.m, pending.c, pending.vertical), answer: formatLine(round.m, round.c, round.vertical), band: g.band, score: g.score },
@@ -433,14 +551,15 @@ export const useGame = create<GameState>((set, get) => ({
   continueRound: () => {
     const s = get();
     if (s.mode === "practice") {
+      const practice = generatePractice(s.tier, s.practice);
       set({
         phase: "aim",
-        practice: makePractice(s.practice),
+        practice,
         mText: "",
         cText: "",
         lastGrade: null,
         hintUsed: false,
-        revealUntil: 0,
+        revealUntil: practice.reveal === "flash" ? Date.now() + 2800 : 0,
       });
       return;
     }
@@ -451,13 +570,11 @@ export const useGame = create<GameState>((set, get) => ({
     const duelNow = duelOf(s.duelIndex);
     if (duelNow.freeform && s.enemyQi <= 0) {
       const stars = s.playerQi >= 80 ? 3 : s.playerQi >= 45 ? 2 : 1;
-      const prev = s.save.stars[duelNow.id] ?? 0;
-      const save = { ...s.save, stars: { ...s.save.stars, [duelNow.id]: Math.max(prev, stars) } };
-      persist(save);
-      set({ phase: "victory", save, earnedStars: stars });
+      const progress = awardStars(s, duelNow.id, stars);
+      set({ phase: "victory", progress, earnedStars: stars });
       return;
     }
-    const lines = guardSet(s.duelIndex, s.roundIndex);
+    const lines = guardSet(s.guardPool, s.duelIndex, s.roundIndex);
     set({
       phase: "guard",
       guardLines: lines,
@@ -496,21 +613,19 @@ export const useGame = create<GameState>((set, get) => ({
       return;
     }
     const duel = duelOf(s.duelIndex);
-    const finished = s.roundIndex + 1 >= duel.rounds.length;
+    const finished = s.roundIndex + 1 >= s.campaignRounds.length;
     if (finished) {
       if (s.enemyQi <= 0) {
         const stars = s.playerQi >= 80 ? 3 : s.playerQi >= 45 ? 2 : 1;
-        const prev = s.save.stars[duel.id] ?? 0;
-        const save = { ...s.save, stars: { ...s.save.stars, [duel.id]: Math.max(prev, stars) } };
-        persist(save);
-        set({ phase: "victory", save, earnedStars: stars, guardResult: null });
+        const progress = awardStars(s, duel.id, stars);
+        set({ phase: "victory", progress, earnedStars: stars, guardResult: null });
       } else {
         set({ phase: "defeat", guardResult: null });
       }
       return;
     }
     const next = s.roundIndex + 1;
-    const upcoming = duel.rounds[next];
+    const upcoming = s.campaignRounds[next];
     set({
       roundIndex: next,
       phase: "aim",
@@ -525,7 +640,9 @@ export const useGame = create<GameState>((set, get) => ({
   },
 }));
 
-export function activeRound(s: Pick<GameState, "mode" | "duelIndex" | "roundIndex" | "practice">): Round | null {
+export function activeRound(
+  s: Pick<GameState, "mode" | "roundIndex" | "practice" | "campaignRounds">,
+): Round | null {
   return roundOf(s);
 }
 

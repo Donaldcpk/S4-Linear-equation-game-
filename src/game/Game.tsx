@@ -1,6 +1,6 @@
 import { Component, lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { bindVisibility, unlockAudio } from "./audio";
-import { Codex, DuelScreen, Title } from "./Hud";
+import { Codex, DuelScreen, LedgerScreen, Title } from "./Hud";
 import { SKILL_LABEL, type SkillName } from "./math";
 import { subscribeSlash } from "./slashBus";
 import { useGame } from "./store";
@@ -168,7 +168,8 @@ export function Game() {
       <div className="game-ui">
         {phase === "title" && <Title />}
         {phase === "codex" && <Codex />}
-        {phase !== "title" && phase !== "codex" && <DuelScreen />}
+        {phase === "ledger" && <LedgerScreen />}
+        {phase !== "title" && phase !== "codex" && phase !== "ledger" && <DuelScreen />}
       </div>
       {slashBand && slashBand !== "miss" && <div className={`slash-cut slash-cut-${slashBand}`} />}
       {flash && <div className={`hitflash hitflash-${flash}`} />}
