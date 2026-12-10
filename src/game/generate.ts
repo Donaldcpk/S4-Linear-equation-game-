@@ -14,10 +14,13 @@ import {
 
 /**
  * Same-skill generators for the nine duels and for practice tiers.
- * Lines stay inside the class graph (x −4..4, y −3..3). After the first
- * teaching sword of 青竹 and 立柱, a write-prompt does not contain the
- * target equation. Equation→graph items show the equation because that
- * is the question, and the line stays hidden until the strike lands.
+ * Every question is an oblique line y = mx + c with nonzero slope.
+ * Horizontal lines (m = 0) and vertical lines (x = k) are not questions.
+ * The coordinate axes and grid stay. Lines stay inside the class graph
+ * (x −4..4, y −3..3). After the first teaching sword of 青竹 and 立柱, a
+ * write-prompt does not contain the target equation. Equation→graph items
+ * show the equation because that is the question, and the line stays
+ * hidden until the strike lands.
  */
 
 export type Rng = () => number;
@@ -30,42 +33,30 @@ export const TIER_LABEL: Record<Tier, string> = {
   challenge: "挑戰",
 };
 
-export type PracticeKind =
-  | "vertical"
-  | "horizontal"
-  | "graph"
-  | "plot"
-  | "point-slope"
-  | "intercepts"
-  | "two-points"
-  | "flash";
+export type PracticeKind = "graph" | "plot" | "point-slope" | "intercepts" | "two-points" | "flash";
 
 type Q = { n: number; d: number };
 type Hint = "plain" | "m1";
 
 const PRACTICE_TABLE: Record<Tier, { kind: PracticeKind; w: number }[]> = {
   basic: [
-    { kind: "vertical", w: 18 },
-    { kind: "horizontal", w: 18 },
-    { kind: "graph", w: 24 },
-    { kind: "plot", w: 18 },
-    { kind: "point-slope", w: 22 },
+    { kind: "graph", w: 42 },
+    { kind: "plot", w: 24 },
+    { kind: "point-slope", w: 34 },
   ],
   mid: [
-    { kind: "vertical", w: 10 },
-    { kind: "graph", w: 22 },
-    { kind: "plot", w: 16 },
-    { kind: "point-slope", w: 20 },
-    { kind: "intercepts", w: 16 },
-    { kind: "two-points", w: 16 },
+    { kind: "graph", w: 26 },
+    { kind: "plot", w: 18 },
+    { kind: "point-slope", w: 22 },
+    { kind: "intercepts", w: 17 },
+    { kind: "two-points", w: 17 },
   ],
   challenge: [
-    { kind: "vertical", w: 8 },
-    { kind: "graph", w: 14 },
-    { kind: "plot", w: 14 },
-    { kind: "point-slope", w: 16 },
-    { kind: "intercepts", w: 14 },
-    { kind: "two-points", w: 16 },
+    { kind: "graph", w: 16 },
+    { kind: "plot", w: 16 },
+    { kind: "point-slope", w: 18 },
+    { kind: "intercepts", w: 15 },
+    { kind: "two-points", w: 17 },
     { kind: "flash", w: 18 },
   ],
 };
@@ -86,22 +77,25 @@ export function lineKey(r: { m: number; c: number; vertical?: number }): string 
   return `m:${Math.round(r.m * 12)}:c:${Math.round(r.c * 12)}`;
 }
 
+/** Question lines are y = mx + c with a nonzero finite slope. Axes are not lines. */
+export function isObliqueLine(line: { m: number; vertical?: number } | null | undefined): boolean {
+  if (!line) return false;
+  if (line.vertical != null && Number.isFinite(line.vertical)) return false;
+  return Number.isFinite(line.m) && Math.abs(line.m) > 1e-9;
+}
+
 export function showsTargetEquation(round: Round): boolean {
   const eq = norm(formatLine(round.m, round.c, round.vertical));
   return norm(round.prompt).includes(eq);
 }
 
 export function validRound(round: Round): boolean {
-  if (!round.prompt.trim()) return false;
-  if (round.vertical != null) {
-    if (!visibleVertical(round.vertical)) return false;
-  } else if (!visibleLine(round.m, round.c)) return false;
+  if (!round.prompt.trim() || !isObliqueLine(round)) return false;
+  if (!visibleLine(round.m, round.c)) return false;
   const pts = round.points ?? [];
   for (const p of pts) {
     if (!pointInside(p)) return false;
-    if (round.vertical != null) {
-      if (Math.abs(p.x - round.vertical) > 1e-4) return false;
-    } else if (Math.abs(p.y - (round.m * p.x + round.c)) > 1e-4) return false;
+    if (Math.abs(p.y - (round.m * p.x + round.c)) > 1e-4) return false;
   }
   if ((round.item === "two-points" || round.item === "intercepts") && pts.length < 2) return false;
   if (round.item === "point-slope") {
@@ -129,16 +123,17 @@ export function validRound(round: Round): boolean {
 export function roundFitsTier(tier: Tier, round: Round): boolean {
   if (!validRound(round) || round.teach) return false;
   if (round.item === "flash" && tier !== "challenge") return false;
-  if (tier === "basic" && (round.item === "intercepts" || round.item === "two-points")) return false;
-  if (round.vertical != null) {
-    const abs = Math.abs(round.vertical);
-    return tier === "basic" ? abs >= 1 && abs <= 2 : abs >= 1 && abs <= 3;
-  }
-  const pool = tier === "basic" ? [q(0), ...BASIC_SLOPE] : tier === "mid" ? [q(0), ...MID_SLOPE] : [q(0), ...HARD_SLOPE];
+  if (tier === "basic" && (round.item === "intercepts" || round.item === "two-points"))
+    return false;
+  const pool = tier === "basic" ? BASIC_SLOPE : tier === "mid" ? MID_SLOPE : HARD_SLOPE;
   return pool.some((s) => Math.abs(qNum(s) - round.m) < 1e-6);
 }
 
-export function generateDuelRounds(duelId: string, rng: Rng = Math.random, unlocked: BladeSkill[] = []): Round[] {
+export function generateDuelRounds(
+  duelId: string,
+  rng: Rng = Math.random,
+  unlocked: BladeSkill[] = [],
+): Round[] {
   const raw = rawDuelRounds(duelId, rng);
   return tagRounds(duelId, mixThird(duelId, raw, rng, unlocked));
 }
@@ -165,11 +160,16 @@ export function roundForBlade(skill: BladeSkill, rng: Rng, avoid: Set<string> = 
 function rawDuelRounds(duelId: string, rng: Rng): Round[] {
   switch (duelId) {
     case "qingzhu":
-      return threeCuts(rng).map((c, i) => horizontalRound(c, (["teach", "read", "plot"] as const)[i]));
+      return introRounds(rng, [q(1, 2), q(-1, 2)]);
     case "lizhu":
-      return threeK(rng, [-3, -2, -1, 1, 2, 3]).map((k, i) => verticalRound(k, (["teach", "read", "plot"] as const)[i]));
+      return introRounds(rng, [q(2), q(-2)]);
     case "chisui":
-      return buildFromSlopes(rng, [q(1), q(1), q(1)], ["graph-to-eq", "point-slope", "eq-to-graph"], "m1");
+      return buildFromSlopes(
+        rng,
+        [q(1), q(1), q(1)],
+        ["graph-to-eq", "point-slope", "eq-to-graph"],
+        "m1",
+      );
     case "douya":
       return buildFromSlopes(
         rng,
@@ -185,25 +185,45 @@ function rawDuelRounds(duelId: string, rng: Rng): Round[] {
         "plain",
       );
     case "shuangyin":
-      return buildFromSlopes(rng, pairSlopes(rng, true), ["two-points", "two-points", "intercepts"], "plain");
+      return buildFromSlopes(
+        rng,
+        pairSlopes(rng, true),
+        ["two-points", "two-points", "intercepts"],
+        "plain",
+      );
     case "wuyin":
       return buildFromSlopes(
         rng,
-        pickDistinct(rng, HARD_SLOPE.filter((s) => s.n !== 0), 3, (s) => s.d !== 1),
+        pickDistinct(
+          rng,
+          HARD_SLOPE.filter((s) => s.n !== 0),
+          3,
+          (s) => s.d !== 1,
+        ),
         ["flash", "flash", "eq-to-graph"],
         "plain",
       );
     case "wuming":
       return buildFromSlopes(
         rng,
-        pickDistinct(rng, HARD_SLOPE.filter((s) => s.n !== 0), 3, (s) => s.d !== 1),
+        pickDistinct(
+          rng,
+          HARD_SLOPE.filter((s) => s.n !== 0),
+          3,
+          (s) => s.d !== 1,
+        ),
         ["point-slope", "two-points", "flash"],
         "plain",
       );
     case "diyu":
-      return buildFromSlopes(rng, pairSlopes(rng, true), ["two-points", "point-slope", "intercepts"], "plain");
+      return buildFromSlopes(
+        rng,
+        pairSlopes(rng, true),
+        ["two-points", "point-slope", "intercepts"],
+        "plain",
+      );
     default:
-      return threeCuts(rng).map((c, i) => horizontalRound(c, (["teach", "read", "plot"] as const)[i]));
+      return introRounds(rng, [q(1, 2), q(-1, 2)]);
   }
 }
 
@@ -231,17 +251,27 @@ function mixThird(duelId: string, rounds: Round[], rng: Rng, unlocked: BladeSkil
 }
 
 function optionsForBlade(skill: BladeSkill): Round[] {
-  if (skill === "heng") return CUTS.map((c) => horizontalRound(c, "read"));
-  if (skill === "shu") return [-3, -2, -1, 1, 2, 3].map((k) => verticalRound(k, "read"));
+  if (skill === "heng") return [q(1, 2), q(-1, 2)].flatMap((m) => graphRounds(m, "graph", "plain"));
+  if (skill === "shu") return [q(2), q(-2)].flatMap((m) => graphRounds(m, "graph", "plain"));
   if (skill === "xie") return graphRounds(q(1), "graph", "m1");
-  if (skill === "charge") return [q(1, 2), q(2, 3), q(3, 2), q(2), q(3)].flatMap((m) => graphRounds(m, "graph", "plain"));
-  if (skill === "fan") return [q(-1, 2), q(-2, 3), q(-1), q(-3, 2), q(-2)].flatMap((m) => graphRounds(m, "graph", "plain"));
-  if (skill === "drag") return [q(1), q(-1), q(1, 2), q(2, 3), q(-3, 2)].flatMap((m) => twoPointRounds(m));
-  if (skill === "flash") return [q(2, 3), q(-3, 2), q(2), q(-1)].flatMap((m) => graphRounds(m, "flash", "plain"));
+  if (skill === "charge")
+    return [q(1, 2), q(2, 3), q(3, 2), q(2), q(3)].flatMap((m) => graphRounds(m, "graph", "plain"));
+  if (skill === "fan")
+    return [q(-1, 2), q(-2, 3), q(-1), q(-3, 2), q(-2)].flatMap((m) =>
+      graphRounds(m, "graph", "plain"),
+    );
+  if (skill === "drag")
+    return [q(1), q(-1), q(1, 2), q(2, 3), q(-3, 2)].flatMap((m) => twoPointRounds(m));
+  if (skill === "flash")
+    return [q(2, 3), q(-3, 2), q(2), q(-1)].flatMap((m) => graphRounds(m, "flash", "plain"));
   return [q(1, 2), q(-2, 3), q(3, 2), q(-1)].flatMap((m) => twoPointRounds(m));
 }
 
-export function generateGuardPool(duelId: string, rounds: Round[], rng: Rng = Math.random): StrokeLine[] {
+export function generateGuardPool(
+  duelId: string,
+  rounds: Round[],
+  rng: Rng = Math.random,
+): StrokeLine[] {
   const used = new Set(rounds.map(lineKey));
   const options = guardChoices(duelId).filter((line) => linePlayable(line));
   const pool: StrokeLine[] = [];
@@ -257,7 +287,7 @@ export function generateGuardPool(duelId: string, rounds: Round[], rng: Rng = Ma
     if (pool.length >= 3) break;
     pool.push(line);
   }
-  while (pool.length < 3) pool.push({ m: 0, c: 0 });
+  while (pool.length < 3) pool.push({ m: 1, c: 0 });
   return pool.slice(0, 3);
 }
 
@@ -294,15 +324,14 @@ export function mulberry32(seed: number): Rng {
   };
 }
 
-function buildPractice(tier: Tier, kind: PracticeKind, rng: Rng, avoid: string | null): Round | null {
-  if (kind === "vertical") return oneOf(rng, verticalKs(tier).map((k) => verticalRound(k, "read")), avoid);
-  if (kind === "horizontal") return oneOf(rng, CUTS.map((c) => horizontalRound(c, "read")), avoid);
+function buildPractice(
+  tier: Tier,
+  kind: PracticeKind,
+  rng: Rng,
+  avoid: string | null,
+): Round | null {
   if (kind === "plot") {
-    const bag = [
-      ...CUTS.map((c) => horizontalRound(c, "plot")),
-      ...verticalKs(tier).map((k) => verticalRound(k, "plot")),
-      ...tierSlopes(tier).flatMap((m) => plotRounds(m)),
-    ];
+    const bag = tierSlopes(tier).flatMap((m) => plotRounds(m));
     return oneOf(rng, bag.filter(validRound), avoid);
   }
   const item = itemOf(kind);
@@ -328,10 +357,6 @@ function tierSlopes(tier: Tier): Q[] {
   return HARD_SLOPE;
 }
 
-function verticalKs(tier: Tier): number[] {
-  return tier === "basic" ? [-2, -1, 1, 2] : [-3, -2, -1, 1, 2, 3];
-}
-
 function fallbackPractice(): Round {
   return {
     m: 1,
@@ -341,14 +366,6 @@ function fallbackPractice(): Round {
     item: "graph-to-eq",
     prompt: "上坡。先讀截距，再看向右一格升多少。",
   };
-}
-
-function threeCuts(rng: Rng): number[] {
-  return shuffled(rng, CUTS).slice(0, 3);
-}
-
-function threeK(rng: Rng, ks: number[]): number[] {
-  return shuffled(rng, ks).slice(0, 3);
 }
 
 function pairSlopes(rng: Rng, wantFraction: boolean): Q[] {
@@ -367,8 +384,12 @@ function pairSlopes(rng: Rng, wantFraction: boolean): Q[] {
 function buildFromSlopes(rng: Rng, slopes: Q[], items: ItemKind[], hint: Hint): Round[] {
   const used = new Set<string>();
   return items.map((item, i) => {
-    const options = optionsFor(slopes[i] ?? slopes[0], item, hint).filter((r) => !used.has(lineKey(r)));
-    const round = options.length ? pickRound(rng, item, options) : fallbackRound(slopes[i] ?? q(1), item, hint, used);
+    const options = optionsFor(slopes[i] ?? slopes[0], item, hint).filter(
+      (r) => !used.has(lineKey(r)),
+    );
+    const round = options.length
+      ? pickRound(rng, item, options)
+      : fallbackRound(slopes[i] ?? q(1), item, hint, used);
     used.add(lineKey(round));
     return round;
   });
@@ -381,7 +402,9 @@ function pickRound(rng: Rng, item: ItemKind, options: Round[]): Round {
     if (off.length) pool = off;
   } else if (item === "two-points" || item === "intercepts") {
     const calm = options.filter(
-      (r) => Math.abs(r.c) <= 2 && (r.points ?? []).every((p) => Math.abs(p.y) <= 2 && Math.abs(p.x) <= 3),
+      (r) =>
+        Math.abs(r.c) <= 2 &&
+        (r.points ?? []).every((p) => Math.abs(p.y) <= 2 && Math.abs(p.x) <= 3),
     );
     if (calm.length) pool = calm;
   }
@@ -408,6 +431,7 @@ function optionsFor(m: Q, item: ItemKind, hint: Hint): Round[] {
 
 function graphRounds(m: Q, reveal: "graph" | "flash", hint: Hint): Round[] {
   const mn = qNum(m);
+  if (!usableSlope(mn)) return [];
   const out: Round[] = [];
   for (const c of CUTS) {
     if (!visibleLine(mn, c)) continue;
@@ -426,6 +450,7 @@ function graphRounds(m: Q, reveal: "graph" | "flash", hint: Hint): Round[] {
 
 function plotRounds(m: Q): Round[] {
   const mn = qNum(m);
+  if (!usableSlope(mn)) return [];
   const out: Round[] = [];
   for (const c of CUTS) {
     if (!visibleLine(mn, c)) continue;
@@ -444,6 +469,7 @@ function plotRounds(m: Q): Round[] {
 
 function pointSlopeRounds(m: Q): Round[] {
   const mn = qNum(m);
+  if (!usableSlope(mn)) return [];
   const out: Round[] = [];
   for (const x of [-3, -2, -1, 0, 1, 2, 3]) {
     for (const y of [-2, -1, 0, 1, 2]) {
@@ -469,6 +495,7 @@ function pointSlopeRounds(m: Q): Round[] {
 
 function twoPointRounds(m: Q): Round[] {
   const mn = qNum(m);
+  if (!usableSlope(mn)) return [];
   const out: Round[] = [];
   for (const cInt of CUTS) {
     if (!visibleLine(mn, cInt)) continue;
@@ -506,6 +533,7 @@ function twoPointRounds(m: Q): Round[] {
 
 function interceptRounds(m: Q): Round[] {
   const mn = qNum(m);
+  if (!usableSlope(mn)) return [];
   const out: Round[] = [];
   for (const a of [-3, -2, -1, 1, 2, 3]) {
     for (const b of [-3, -2, -1, 1, 2, 3]) {
@@ -529,70 +557,41 @@ function interceptRounds(m: Q): Round[] {
   return out;
 }
 
-function horizontalRound(c: number, kind: "teach" | "read" | "plot"): Round {
+function introRounds(rng: Rng, slopes: Q[]): Round[] {
+  const lines = shuffled(rng, slopeLines(slopes)).slice(0, 3);
+  const kinds = ["teach", "read", "plot"] as const;
+  return lines.map((line, i) => obliqueRound(line.m, line.c, kinds[i] ?? "read"));
+}
+
+function obliqueRound(m: number, c: number, kind: "teach" | "read" | "plot"): Round {
   if (kind === "teach") {
     return {
-      m: 0,
+      m,
       c,
       reveal: "formula",
       ask: "write",
       item: "teach",
       teach: true,
-      prompt: `水平線。${formatEq(0, c)}`,
+      prompt: `斜線。${formatEq(m, c)}`,
     };
   }
   if (kind === "plot") {
     return {
-      m: 0,
+      m,
       c,
       reveal: "formula",
       ask: "plot",
       item: "eq-to-graph",
-      prompt: `畫上氣幕。${formatEq(0, c)}`,
+      prompt: `畫上氣幕。${formatEq(m, c)}`,
     };
   }
   return {
-    m: 0,
+    m,
     c,
     reveal: "graph",
     ask: "write",
     item: "graph-to-eq",
-    prompt: "水平線。看它切在哪一格。",
-  };
-}
-
-function verticalRound(k: number, kind: "teach" | "read" | "plot"): Round {
-  if (kind === "teach") {
-    return {
-      m: 0,
-      c: 0,
-      vertical: k,
-      reveal: "formula",
-      ask: "write",
-      item: "teach",
-      teach: true,
-      prompt: `垂直線。${formatLine(0, 0, k)}`,
-    };
-  }
-  if (kind === "plot") {
-    return {
-      m: 0,
-      c: 0,
-      vertical: k,
-      reveal: "formula",
-      ask: "plot",
-      item: "eq-to-graph",
-      prompt: `畫上氣幕。${formatLine(0, 0, k)}`,
-    };
-  }
-  return {
-    m: 0,
-    c: 0,
-    vertical: k,
-    reveal: "graph",
-    ask: "write",
-    item: "graph-to-eq",
-    prompt: "垂直線。看它落在哪條直格。",
+    prompt: readPrompt(m, "plain"),
   };
 }
 
@@ -609,22 +608,20 @@ function flashPrompt(m: number): string {
 }
 
 function guardChoices(duelId: string): StrokeLine[] {
-  if (duelId === "qingzhu") return CUTS.map((c) => ({ m: 0, c }));
-  if (duelId === "lizhu") return [-3, -2, -1, 1, 2, 3].map((k) => ({ m: 0, c: 0, vertical: k }));
+  if (duelId === "qingzhu") return slopeLines([q(1, 2), q(-1, 2)]);
+  if (duelId === "lizhu") return slopeLines([q(2), q(-2)]);
   if (duelId === "chisui") return CUTS.map((c) => ({ m: 1, c }));
   if (duelId === "douya") return slopeLines(POSITIVE);
   if (duelId === "nifeng") return slopeLines(NEGATIVE);
-  return [
-    ...slopeLines(HARD_SLOPE.filter((s) => s.n !== 0)),
-    ...[-2, -1, 1, 2].map((k) => ({ m: 0, c: 0, vertical: k })),
-  ];
+  return slopeLines(HARD_SLOPE.filter((s) => s.n !== 0));
 }
 
 function slopeLines(slopes: Q[]): StrokeLine[] {
   const out: StrokeLine[] = [];
   for (const m of slopes) {
+    const mn = qNum(m);
+    if (!usableSlope(mn)) continue;
     for (const c of CUTS) {
-      const mn = qNum(m);
       if (!visibleLine(mn, c)) continue;
       out.push({ m: mn, c });
     }
@@ -633,8 +630,11 @@ function slopeLines(slopes: Q[]): StrokeLine[] {
 }
 
 function linePlayable(line: StrokeLine): boolean {
-  if (line.vertical != null) return visibleVertical(line.vertical);
-  return visibleLine(line.m, line.c);
+  return isObliqueLine(line) && visibleLine(line.m, line.c);
+}
+
+function usableSlope(m: number): boolean {
+  return Number.isFinite(m) && Math.abs(m) > 1e-9;
 }
 
 function visibleLine(m: number, c: number): boolean {
@@ -642,10 +642,6 @@ function visibleLine(m: number, c: number): boolean {
   const seg = clipLine(m, c);
   if (!seg) return false;
   return Math.hypot(seg.x2 - seg.x1, seg.y2 - seg.y1) >= 1.5;
-}
-
-function visibleVertical(k: number): boolean {
-  return Number.isFinite(k) && Math.abs(k) >= 1 && Math.abs(k) <= 3 && k >= X_MIN && k <= X_MAX;
 }
 
 function pointInside(p: { x: number; y: number }): boolean {

@@ -7,13 +7,7 @@ export type Reveal = "formula" | "graph" | "points" | "flash";
 export type Ask = "write" | "plot";
 
 export type ItemKind =
-  | "teach"
-  | "graph-to-eq"
-  | "eq-to-graph"
-  | "point-slope"
-  | "intercepts"
-  | "two-points"
-  | "flash";
+  "teach" | "graph-to-eq" | "eq-to-graph" | "point-slope" | "intercepts" | "two-points" | "flash";
 
 export type Round = {
   m: number;
@@ -55,19 +49,19 @@ export const DUELS: Duel[] = [
   {
     id: "qingzhu",
     name: "青竹",
-    epithet: "水平之刃",
+    epithet: "緩斜之刃",
     accent: "#6ea88a",
-    blurb: "剛入門的竹林劍客，出劍只肯放平。",
-    lesson: "水平線寫成 y = c。",
+    blurb: "剛入門的竹林劍客，劍路只肯緩緩斜出。",
+    lesson: "斜線寫成 y = mx + c。這裡的斜率是 1/2 或 −1/2。",
     enemyQi: 96,
   },
   {
     id: "lizhu",
     name: "立柱",
-    epithet: "垂直之刃",
+    epithet: "陡斜之刃",
     accent: "#d8d2c8",
-    blurb: "劍只肯直直劈下。",
-    lesson: "垂直線寫成 x = k。",
+    blurb: "劍斜斜劈下，一步升兩格。",
+    lesson: "斜線寫成 y = mx + c。這裡的斜率是 2 或 −2。",
     enemyQi: 96,
   },
   {
@@ -148,7 +142,7 @@ export function guardSet(
   duelIndex: number,
   roundIndex: number,
 ) {
-  const source = pool.length > 0 ? pool : [{ m: 0, c: 0 }];
+  const source = pool.length > 0 ? pool : [{ m: 1, c: 0 }];
   const first = source[roundIndex % source.length] ?? source[0];
   if (!isFinale(duelIndex)) return [first];
   const swings = DUELS[duelIndex]?.id === "wuming" ? 2 : Math.min(2, roundIndex + 1);
