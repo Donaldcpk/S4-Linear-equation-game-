@@ -49,27 +49,30 @@ function gcd(a: number, b: number): number {
   return x || 1;
 }
 
-/** Display number: halves and quarters as fractions, minus sign U+2212. */
+/**
+ * Display number. Halves, thirds and quarters become fractions so slopes such
+ * as 2/3 stay readable. Minus sign is U+2212.
+ */
 export function fmt(n: number): string {
   if (!Number.isFinite(n)) return "?";
   const neg = n < -1e-9;
   const a = Math.abs(n);
-  const q = Math.round(a * 4);
-  let body: string;
-  if (q <= 24 && Math.abs(a * 4 - q) < 1e-3) {
-    if (q === 0) body = "0";
-    else {
-      const g = gcd(q, 4);
-      const num = q / g;
-      const den = 4 / g;
-      body = den === 1 ? String(num) : `${num}/${den}`;
-    }
-  } else {
-    const r = Math.round(a * 100) / 100;
-    body = String(r);
-  }
+  const body = fractionBody(a) ?? String(Math.round(a * 100) / 100);
   if (body === "0") return "0";
   return neg ? `−${body}` : body;
+}
+
+function fractionBody(a: number): string | null {
+  if (a > 12) return null;
+  for (const den of [1, 2, 3, 4]) {
+    const num = Math.round(a * den);
+    if (Math.abs(a * den - num) >= 1e-3) continue;
+    const g = gcd(num, den);
+    const n2 = num / g;
+    const d2 = den / g;
+    return d2 === 1 ? String(n2) : `${n2}/${d2}`;
+  }
+  return null;
 }
 
 export function formatEq(m: number, c: number): string {
@@ -152,7 +155,7 @@ export function parseFormula(raw: string): Formula | null {
     return { kind: "line", m: 0, c: 0, vertical: n };
   }
   if (!low.startsWith("y=")) return null;
-  let body = low.slice(2).replace(/\((\d+\/\d+)\)/g, "$1");
+  const body = low.slice(2).replace(/\((\d+\/\d+)\)/g, "$1");
   if (!body || /sin|cos|tan/.test(body)) return null;
   const parts: string[] = [];
   let cur = "";

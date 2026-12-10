@@ -1,6 +1,13 @@
 import type { PointMark } from "./math";
+import type { BladeSkill } from "./skills";
 
 export type Reveal = "formula" | "graph" | "points" | "flash";
+
+/** write: student types the equation from the graph or givens. plot: student builds the graph from the equation. */
+export type Ask = "write" | "plot";
+
+export type ItemKind =
+  "teach" | "graph-to-eq" | "eq-to-graph" | "point-slope" | "intercepts" | "two-points" | "flash";
 
 export type Round = {
   m: number;
@@ -10,6 +17,14 @@ export type Round = {
   reveal: Reveal;
   prompt: string;
   points?: PointMark[];
+  ask: Ask;
+  item: ItemKind;
+  /** Earliest teaching beat. The prompt may show the target equation. */
+  teach?: boolean;
+  /** Sword skill this question belongs to. */
+  blade?: BladeSkill;
+  /** Player must select this blade before the answer counts. */
+  requiresSkill?: boolean;
 };
 
 export type Duel = {
@@ -22,70 +37,32 @@ export type Duel = {
   enemyQi: number;
   /** Player types the whole formula. No m / c fields. */
   freeform?: boolean;
-  rounds: Round[];
 };
 
+export const ROUNDS_PER_DUEL = 3;
+
+/**
+ * Fixed nine-duel lesson order. The three rounds are generated per attempt
+ * (see generate.ts) so the skill stays the same and the numbers change.
+ */
 export const DUELS: Duel[] = [
   {
     id: "qingzhu",
     name: "青竹",
-    epithet: "水平之刃",
+    epithet: "緩斜之刃",
     accent: "#6ea88a",
-    blurb: "剛入門的竹林劍客，出劍只肯放平。",
-    lesson: "水平線寫成 y = c。",
+    blurb: "剛入門的竹林劍客，劍路只肯緩緩斜出。",
+    lesson: "斜線寫成 y = mx + c。這裡的斜率是 1/2 或 −1/2。",
     enemyQi: 96,
-    rounds: [
-      {
-        m: 0,
-        c: 1,
-        reveal: "formula",
-        prompt: "水平線。y = 1",
-      },
-      {
-        m: 0,
-        c: 2,
-        reveal: "formula",
-        prompt: "水平線。y = 2",
-      },
-      {
-        m: 0,
-        c: -1,
-        reveal: "formula",
-        prompt: "水平線。y = −1",
-      },
-    ],
   },
   {
     id: "lizhu",
     name: "立柱",
-    epithet: "垂直之刃",
+    epithet: "陡斜之刃",
     accent: "#d8d2c8",
-    blurb: "劍只肯直直劈下。",
-    lesson: "垂直線寫成 x = k。",
+    blurb: "劍斜斜劈下，一步升兩格。",
+    lesson: "斜線寫成 y = mx + c。這裡的斜率是 2 或 −2。",
     enemyQi: 96,
-    rounds: [
-      {
-        m: 0,
-        c: 0,
-        vertical: 1,
-        reveal: "formula",
-        prompt: "垂直線。x = 1",
-      },
-      {
-        m: 0,
-        c: 0,
-        vertical: -2,
-        reveal: "formula",
-        prompt: "垂直線。x = −2",
-      },
-      {
-        m: 0,
-        c: 0,
-        vertical: 3,
-        reveal: "graph",
-        prompt: "垂直線。看它落在哪條直格。",
-      },
-    ],
   },
   {
     id: "chisui",
@@ -95,26 +72,6 @@ export const DUELS: Duel[] = [
     blurb: "劍路永遠向右上，一步一格，不快不慢。",
     lesson: "m = 1：向右 1，向上 1。",
     enemyQi: 96,
-    rounds: [
-      {
-        m: 1,
-        c: 0,
-        reveal: "formula",
-        prompt: "y = x",
-      },
-      {
-        m: 1,
-        c: 1,
-        reveal: "formula",
-        prompt: "y = x + 1",
-      },
-      {
-        m: 1,
-        c: -2,
-        reveal: "graph",
-        prompt: "斜率是 1。讀出 c。",
-      },
-    ],
   },
   {
     id: "douya",
@@ -124,26 +81,6 @@ export const DUELS: Duel[] = [
     blurb: "劍勢忽陡忽緩，專門考你的眼力。",
     lesson: "|m| 越大越陡。",
     enemyQi: 96,
-    rounds: [
-      {
-        m: 2,
-        c: 0,
-        reveal: "graph",
-        prompt: "過原點。向右 1 格升多少？",
-      },
-      {
-        m: 0.5,
-        c: 1,
-        reveal: "graph",
-        prompt: "先讀 c，再看坡度。",
-      },
-      {
-        m: 2,
-        c: -1,
-        reveal: "graph",
-        prompt: "很陡，c 在下方。",
-      },
-    ],
   },
   {
     id: "nifeng",
@@ -153,26 +90,6 @@ export const DUELS: Duel[] = [
     blurb: "劍從左上劈到右下。",
     lesson: "m 為負，直線往右下。",
     enemyQi: 96,
-    rounds: [
-      {
-        m: -1,
-        c: 0,
-        reveal: "graph",
-        prompt: "下坡，過原點。",
-      },
-      {
-        m: -2,
-        c: 2,
-        reveal: "graph",
-        prompt: "更陡的下坡。先讀 c。",
-      },
-      {
-        m: -0.5,
-        c: -1,
-        reveal: "graph",
-        prompt: "緩下坡，c 是負的。",
-      },
-    ],
   },
   {
     id: "shuangyin",
@@ -182,38 +99,6 @@ export const DUELS: Duel[] = [
     blurb: "不給你看整條氣脈，只留兩枚氣印。",
     lesson: "兩點定一線。",
     enemyQi: 96,
-    rounds: [
-      {
-        m: 1,
-        c: 0,
-        reveal: "points",
-        points: [
-          { x: 0, y: 0, name: "甲" },
-          { x: 2, y: 2, name: "乙" },
-        ],
-        prompt: "甲(0, 0)，乙(2, 2)。",
-      },
-      {
-        m: 0.5,
-        c: 1,
-        reveal: "points",
-        points: [
-          { x: -2, y: 0, name: "甲" },
-          { x: 2, y: 2, name: "乙" },
-        ],
-        prompt: "甲(−2, 0)，乙(2, 2)。",
-      },
-      {
-        m: -1,
-        c: 0,
-        reveal: "points",
-        points: [
-          { x: -2, y: 2, name: "甲" },
-          { x: 2, y: -2, name: "乙" },
-        ],
-        prompt: "甲(−2, 2)，乙(2, −2)。",
-      },
-    ],
   },
   {
     id: "wuyin",
@@ -223,26 +108,6 @@ export const DUELS: Duel[] = [
     blurb: "氣脈只肯亮一瞬間。",
     lesson: "看交點，再看向右一格的升降。",
     enemyQi: 150,
-    rounds: [
-      {
-        m: 2,
-        c: -1,
-        reveal: "flash",
-        prompt: "只亮一瞬。",
-      },
-      {
-        m: -1.5,
-        c: 2,
-        reveal: "flash",
-        prompt: "下坡。分數可寫 −3/2。",
-      },
-      {
-        m: 0.5,
-        c: -2,
-        reveal: "flash",
-        prompt: "緩上坡，c 較低。",
-      },
-    ],
   },
   {
     id: "wuming",
@@ -252,30 +117,6 @@ export const DUELS: Duel[] = [
     blurb: "不留名的劍客。三劍之內，式子得自己寫。",
     lesson: "自己寫出式子。",
     enemyQi: 180,
-    rounds: [
-      {
-        m: -0.5,
-        c: -0.5,
-        reveal: "points",
-        points: [
-          { x: -3, y: 1, name: "甲" },
-          { x: 1, y: -1, name: "乙" },
-        ],
-        prompt: "甲(−3, 1)，乙(1, −1)。",
-      },
-      {
-        m: 1.5,
-        c: 1,
-        reveal: "flash",
-        prompt: "一閃。分數可寫 3/2。",
-      },
-      {
-        m: -2,
-        c: 3,
-        reveal: "flash",
-        prompt: "看交點和坡度。",
-      },
-    ],
   },
   {
     id: "diyu",
@@ -286,38 +127,6 @@ export const DUELS: Duel[] = [
     lesson: "自己寫出整條公式。",
     enemyQi: 120,
     freeform: true,
-    rounds: [
-      {
-        m: 2,
-        c: -1,
-        reveal: "points",
-        points: [
-          { x: 0, y: -1, name: "甲" },
-          { x: 2, y: 3, name: "乙" },
-        ],
-        prompt: "甲(0, −1)，乙(2, 3)。",
-      },
-      {
-        m: -1,
-        c: 2,
-        reveal: "points",
-        points: [
-          { x: -2, y: 4, name: "甲" },
-          { x: 1, y: 1, name: "乙" },
-        ],
-        prompt: "甲(−2, 4)，乙(1, 1)。",
-      },
-      {
-        m: 0.5,
-        c: -2,
-        reveal: "points",
-        points: [
-          { x: -2, y: -3, name: "甲" },
-          { x: 2, y: -1, name: "乙" },
-        ],
-        prompt: "甲(−2, −3)，乙(2, −1)。",
-      },
-    ],
   },
 ];
 
@@ -328,60 +137,16 @@ export function isFinale(index: number) {
   return id === "wuyin" || id === "wuming";
 }
 
-const GUARD_LINES: { m: number; c: number; vertical?: number }[][] = [
-  [
-    { m: 0, c: 1 },
-    { m: 0, c: -1 },
-    { m: 0, c: 2 },
-  ],
-  [
-    { m: 0, c: 0, vertical: 1 },
-    { m: 0, c: 0, vertical: -2 },
-    { m: 0, c: 0, vertical: 2 },
-  ],
-  [
-    { m: 1, c: 0 },
-    { m: 1, c: -1 },
-    { m: 1, c: 1 },
-  ],
-  [
-    { m: 2, c: 0 },
-    { m: 0.5, c: 1 },
-    { m: -1, c: 1 },
-  ],
-  [
-    { m: -1, c: 0 },
-    { m: -2, c: 1 },
-    { m: 0, c: -1 },
-  ],
-  [
-    { m: 1, c: 0 },
-    { m: -1, c: 1 },
-    { m: 0.5, c: -1 },
-  ],
-  [
-    { m: 2, c: -1 },
-    { m: -1, c: 2 },
-    { m: 0.5, c: 1 },
-  ],
-  [
-    { m: -2, c: 1 },
-    { m: 1, c: -1 },
-    { m: 0, c: 0, vertical: -1 },
-  ],
-  [
-    { m: 1, c: -1 },
-    { m: -1, c: 2 },
-    { m: 2, c: 0 },
-  ],
-];
-
-export function guardSet(duelIndex: number, roundIndex: number) {
-  const pool = GUARD_LINES[duelIndex] ?? GUARD_LINES[0];
-  const first = pool[roundIndex % pool.length] ?? pool[0];
+export function guardSet(
+  pool: { m: number; c: number; vertical?: number }[],
+  duelIndex: number,
+  roundIndex: number,
+) {
+  const source = pool.length > 0 ? pool : [{ m: 1, c: 0 }];
+  const first = source[roundIndex % source.length] ?? source[0];
   if (!isFinale(duelIndex)) return [first];
   const swings = DUELS[duelIndex]?.id === "wuming" ? 2 : Math.min(2, roundIndex + 1);
   if (swings < 2) return [first];
-  const second = pool[(roundIndex + 1) % pool.length] ?? first;
+  const second = source[(roundIndex + 1) % source.length] ?? first;
   return [first, second];
 }
