@@ -516,15 +516,15 @@ export const useGame = create<GameState>((set, get) => ({
     let skill: SkillName | undefined;
     let cut = c ?? 0;
     let g: Grade;
-    if (usingBlade && s.blade === "heng") {
+    if (usingBlade && s.blade === "heng" && round.vertical == null && Math.abs(round.m) < 1e-9) {
       if (c === null) return;
       m = 0;
-      g = round.vertical != null ? gradeVertical(99, round.vertical) : grade(0, c, round.m, round.c);
-    } else if (usingBlade && s.blade === "shu") {
+      g = grade(0, c, 0, round.c);
+    } else if (usingBlade && s.blade === "shu" && round.vertical != null) {
       if (c === null) return;
       vertical = c;
       m = 0;
-      g = round.vertical != null ? gradeVertical(c, round.vertical) : grade(9, 9, round.m, round.c);
+      g = gradeVertical(c, round.vertical);
     } else if (usingBlade && s.blade === "xie") {
       if (c === null) return;
       m = 1;

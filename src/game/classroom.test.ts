@@ -2,10 +2,13 @@ import assert from "node:assert/strict";
 import { describe, it } from "node:test";
 import { DUELS } from "./campaign.ts";
 import {
+  generateBossRounds,
+  roundForBlade,
   generateDuelRounds,
   generateGuardPool,
   generatePractice,
   generatePracticeKind,
+  isObliqueLine,
   lineKey,
   mulberry32,
   practiceKinds,
@@ -17,7 +20,7 @@ import {
 } from "./generate.ts";
 import { normalizeClassForm, normalizeClassNo, parseIdentity, studentKey } from "./identity.ts";
 import { attemptsToCsv, commitAttempt, errorFocus, makeAttempt, setAttemptSink } from "./ledger.ts";
-import { formatEq, grade, gradeVertical, parseFormula } from "./math.ts";
+import { formatEq, formatLine, grade, gradeVertical, parseFormula } from "./math.ts";
 
 const PLAN: Record<string, string[]> = {
   qingzhu: ["teach", "graph-to-eq", "eq-to-graph"],
@@ -111,9 +114,14 @@ describe("campaign generators", () => {
           if (round.teach || round.ask === "plot") assert.equal(showsTargetEquation(round), true);
           else assert.equal(showsTargetEquation(round), false, round.prompt);
         }
-        if (duel.id === "qingzhu") assert.ok(rounds.every((r) => r.vertical == null && Math.abs(r.m) < 1e-9));
-        if (duel.id === "lizhu") assert.ok(rounds.every((r) => r.vertical != null));
-        if (duel.id === "chisui") assert.ok(rounds.every((r) => r.vertical == null && Math.abs(r.m - 1) < 1e-9));
+        if (duel.id === "qingzhu") {
+          assert.ok(rounds.every((r) => isObliqueLine(r) && Math.abs(Math.abs(r.m) - 0.5) < 1e-9));
+        }
+        if (duel.id === "lizhu") {
+          assert.ok(rounds.every((r) => isObliqueLine(r) && Math.abs(Math.abs(r.m) - 2) < 1e-9));
+        }
+        if (duel.id === "chisui")
+          assert.ok(rounds.every((r) => isObliqueLine(r) && Math.abs(r.m - 1) < 1e-9));
         if (duel.id === "douya") {
           assert.ok(rounds.every((r) => r.m > 0 && r.vertical == null));
           assert.equal(new Set(rounds.map((r) => Math.round(r.m * 12))).size, 3);
@@ -124,14 +132,24 @@ describe("campaign generators", () => {
           assert.equal(new Set(rounds.map((r) => Math.round(Math.abs(r.m) * 12))).size, 3);
           assert.ok(rounds.some((r) => Math.abs(r.m - Math.round(r.m)) > 1e-6));
         }
-        if (duel.id === "shuangyin" || duel.id === "wuyin" || duel.id === "wuming" || duel.id === "diyu") {
+        if (
+          duel.id === "shuangyin" ||
+          duel.id === "wuyin" ||
+          duel.id === "wuming" ||
+          duel.id === "diyu"
+        ) {
           assert.ok(rounds.some((r) => Math.abs(r.m - Math.round(r.m)) > 1e-6));
         }
         const guards = generateGuardPool(duel.id, rounds, mulberry32(seed + 100));
         assert.equal(guards.length, 3);
-        if (duel.id === "qingzhu") assert.ok(guards.every((g) => g.vertical == null && Math.abs(g.m) < 1e-9));
-        if (duel.id === "lizhu") assert.ok(guards.every((g) => g.vertical != null));
-        if (duel.id === "chisui") assert.ok(guards.every((g) => Math.abs(g.m - 1) < 1e-9 && g.vertical == null));
+        if (duel.id === "qingzhu") {
+          assert.ok(guards.every((g) => isObliqueLine(g) && Math.abs(Math.abs(g.m) - 0.5) < 1e-9));
+        }
+        if (duel.id === "lizhu") {
+          assert.ok(guards.every((g) => isObliqueLine(g) && Math.abs(Math.abs(g.m) - 2) < 1e-9));
+        }
+        if (duel.id === "chisui")
+          assert.ok(guards.every((g) => Math.abs(g.m - 1) < 1e-9 && isObliqueLine(g)));
         if (duel.id === "douya") assert.ok(guards.every((g) => g.vertical == null && g.m > 0));
         if (duel.id === "nifeng") assert.ok(guards.every((g) => g.vertical == null && g.m < 0));
       }
@@ -141,7 +159,7 @@ describe("campaign generators", () => {
 
 describe("practice tiers", () => {
   it("keeps flash and intercept items off the easier tiers", () => {
-    assert.deepEqual(practiceKinds("basic"), ["vertical", "horizontal", "graph", "plot", "point-slope"]);
+    assert.deepEqual(practiceKinds("basic"), ["graph", "plot", "point-slope"]);
     assert.ok(!practiceKinds("mid").includes("flash"));
     assert.ok(practiceKinds("challenge").includes("flash"));
     assert.ok(practiceKinds("mid").includes("intercepts"));
@@ -153,8 +171,16 @@ describe("practice tiers", () => {
     for (const kind of practiceKinds(tier)) {
       it(`${tier} ${kind} fits the tier`, () => {
         for (let seed = 1; seed <= 12; seed++) {
-          const round = generatePracticeKind(tier, kind as PracticeKind, mulberry32(seed * 17 + kind.length));
-          assert.equal(roundFitsTier(tier, round), true, `${tier} ${kind} ${round.prompt} m=${round.m}`);
+          const round = generatePracticeKind(
+            tier,
+            kind as PracticeKind,
+            mulberry32(seed * 17 + kind.length),
+          );
+          assert.equal(
+            roundFitsTier(tier, round),
+            true,
+            `${tier} ${kind} ${round.prompt} m=${round.m}`,
+          );
         }
       });
     }
@@ -168,6 +194,85 @@ describe("practice tiers", () => {
         assert.notEqual(lineKey(next), lineKey(prev));
         assert.equal(roundFitsTier(tier, next), true);
         prev = next;
+      }
+    }
+  });
+});
+
+describe("oblique questions only", () => {
+  const blades = ["heng", "shu", "xie", "charge", "fan", "drag", "flash", "zhongshi"] as const;
+
+  function assertQuestion(
+    line: { m: number; c: number; vertical?: number; prompt?: string },
+    label: string,
+  ) {
+    assert.equal(isObliqueLine(line), true, label);
+    const eq = formatLine(line.m, line.c, line.vertical);
+    assert.match(eq, /^y = /, label);
+    assert.match(eq, /x/, `${label} ${eq}`);
+    assert.equal(/^x\s*=/.test(eq), false, eq);
+    assert.equal(eq.includes("y =") && !eq.includes("x"), false, eq);
+    if (line.prompt) {
+      assert.equal(line.prompt.includes("水平"), false, line.prompt);
+      assert.equal(line.prompt.includes("垂直"), false, line.prompt);
+    }
+  }
+
+  it("keeps every duel, practice, boss, and guard line oblique", () => {
+    for (const duel of DUELS) {
+      for (let seed = 1; seed <= 36; seed++) {
+        for (const unlocked of [[], blades]) {
+          const rounds = generateDuelRounds(duel.id, mulberry32(seed + unlocked.length * 100), [
+            ...unlocked,
+          ]);
+          assert.equal(rounds.length, 3, duel.id);
+          for (const round of rounds) {
+            assertQuestion(round, `${duel.id} ${round.item}`);
+            assert.equal(validRound(round), true, round.prompt);
+          }
+          const guards = generateGuardPool(duel.id, rounds, mulberry32(seed + 17));
+          assert.equal(guards.length, 3);
+          for (const guard of guards) assertQuestion(guard, `${duel.id} guard`);
+        }
+      }
+    }
+    for (let seed = 1; seed <= 36; seed++) {
+      const rounds = generateBossRounds(mulberry32(seed));
+      assert.equal(rounds.length, 3);
+      for (const round of rounds) {
+        assertQuestion(round, `boss ${round.blade ?? ""}`);
+        assert.equal(validRound(round), true, round.prompt);
+      }
+      const guards = generateGuardPool("boss", rounds, mulberry32(seed + 3));
+      for (const guard of guards) assertQuestion(guard, "boss guard");
+    }
+    for (const skill of blades) {
+      for (let seed = 1; seed <= 16; seed++) {
+        const round = roundForBlade(skill, mulberry32(seed * 23 + skill.length));
+        assertQuestion(round, `blade ${skill}`);
+        assert.equal(round.blade, skill);
+        assert.equal(round.requiresSkill, true);
+      }
+    }
+    const tiers: Tier[] = ["basic", "mid", "challenge"];
+    for (const tier of tiers) {
+      let prev: ReturnType<typeof generatePractice> | null = null;
+      for (let seed = 1; seed <= 24; seed++) {
+        const round = generatePractice(tier, prev, mulberry32(seed * 13));
+        assertQuestion(round, `${tier} practice`);
+        assert.equal(roundFitsTier(tier, round), true, round.prompt);
+        prev = round;
+      }
+      for (const kind of practiceKinds(tier)) {
+        for (let seed = 1; seed <= 8; seed++) {
+          const round = generatePracticeKind(
+            tier,
+            kind as PracticeKind,
+            mulberry32(seed * 19 + kind.length),
+          );
+          assertQuestion(round, `${tier} ${kind}`);
+          assert.equal(roundFitsTier(tier, round), true, `${tier} ${kind} ${round.prompt}`);
+        }
       }
     }
   });

@@ -1,6 +1,13 @@
 import assert from "node:assert/strict";
 import { describe, it } from "node:test";
-import { generateBossRounds, generateDuelRounds, lineKey, mulberry32, validRound } from "./generate.ts";
+import {
+  generateBossRounds,
+  generateDuelRounds,
+  isObliqueLine,
+  lineKey,
+  mulberry32,
+  validRound,
+} from "./generate.ts";
 import { bossReady, chargeToSlope, unlockedBlades } from "./skills.ts";
 
 describe("skill mastery", () => {
@@ -8,9 +15,30 @@ describe("skill mastery", () => {
     assert.deepEqual(unlockedBlades({ qingzhu: 1 }), []);
     assert.deepEqual(unlockedBlades({ qingzhu: 2 }), ["heng"]);
     assert.deepEqual(unlockedBlades({ qingzhu: 3, lizhu: 2 }), ["heng", "shu"]);
-    assert.equal(bossReady({ qingzhu: 2, lizhu: 2, chisui: 2, douya: 2, nifeng: 2, shuangyin: 2, wuyin: 2, diyu: 1 }), false);
     assert.equal(
-      bossReady({ qingzhu: 2, lizhu: 2, chisui: 2, douya: 2, nifeng: 2, shuangyin: 2, wuyin: 2, diyu: 2 }),
+      bossReady({
+        qingzhu: 2,
+        lizhu: 2,
+        chisui: 2,
+        douya: 2,
+        nifeng: 2,
+        shuangyin: 2,
+        wuyin: 2,
+        diyu: 1,
+      }),
+      false,
+    );
+    assert.equal(
+      bossReady({
+        qingzhu: 2,
+        lizhu: 2,
+        chisui: 2,
+        douya: 2,
+        nifeng: 2,
+        shuangyin: 2,
+        wuyin: 2,
+        diyu: 2,
+      }),
       true,
     );
   });
@@ -31,13 +59,18 @@ describe("skill questions", () => {
     assert.equal(rounds[0]?.requiresSkill, undefined);
     assert.equal(rounds[1]?.requiresSkill, undefined);
     assert.equal(new Set(rounds.map(lineKey)).size, 3);
-    for (const round of rounds) assert.equal(validRound(round), true);
+    for (const round of rounds) {
+      assert.equal(validRound(round), true);
+      assert.equal(isObliqueLine(round), true);
+    }
   });
 
   it("does not mix before any skill is mastered", () => {
     const rounds = generateDuelRounds("lizhu", mulberry32(2), []);
     assert.ok(rounds.every((round) => !round.requiresSkill));
-    assert.ok(rounds.every((round) => round.vertical != null));
+    assert.ok(
+      rounds.every((round) => isObliqueLine(round) && Math.abs(Math.abs(round.m) - 2) < 1e-9),
+    );
   });
 
   it("builds a boss from three different required skills", () => {
@@ -49,6 +82,7 @@ describe("skill questions", () => {
         assert.equal(round.requiresSkill, true);
         assert.equal(round.teach, false);
         assert.equal(validRound(round), true);
+        assert.equal(isObliqueLine(round), true);
       }
     }
   });

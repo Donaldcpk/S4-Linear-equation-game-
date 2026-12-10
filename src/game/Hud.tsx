@@ -88,7 +88,7 @@ export function Title() {
           <p className="mt-3 max-w-sm font-serif text-lg leading-relaxed text-parchment">
             出劍的軌跡，就是你寫下的直線。
           </p>
-          <p className="mt-2 font-mono text-sm text-mute">y = mx + c　·　y = c　·　x = k</p>
+          <p className="mt-2 font-mono text-sm text-mute">y = mx + c</p>
         </header>
         <div className="grid grid-cols-2 gap-3">
           <button type="button" className="btn-ghost" onClick={openCodex}>
@@ -266,9 +266,7 @@ export function Codex() {
           </button>
         </div>
         <ul className="flex flex-col gap-2 text-sm text-parchment">
-          <li><span className="text-gold">y = mx + c</span>　斜率 m，截距 c。</li>
-          <li><span className="text-gold">y = c</span>　水平線。</li>
-          <li><span className="text-gold">x = k</span>　垂直線。</li>
+          <li><span className="text-gold">y = mx + c</span>　斜率 m 不能是 0，截距 c。</li>
         </ul>
         <div className="veil-frame h-64">
           <GraphSvg player={{ m, c }} target={null} triangle draw={null} playerLive />
@@ -695,7 +693,6 @@ function SkillBar() {
               else {
                 selectBlade(s.id);
                 if (s.id === "xie") setM("1");
-                if (s.id === "heng") setM("0");
               }
             }}
           >
@@ -750,7 +747,17 @@ function AimDock() {
   const freeform =
     (mode === "campaign" && Boolean(duel.freeform) && !round?.requiresSkill) || (matched && blade === "zhongshi");
   const entry: "mc" | "h" | "v" | "c" =
-    matched && blade === "shu" ? "v" : matched && blade === "heng" ? "h" : matched && (blade === "xie" || blade === "charge") ? "c" : kind === "v" ? "v" : kind === "h" ? "h" : "mc";
+    matched && blade === "shu" && kind === "v"
+      ? "v"
+      : matched && blade === "heng" && kind === "h"
+        ? "h"
+        : matched && (blade === "xie" || blade === "charge")
+          ? "c"
+          : kind === "v"
+            ? "v"
+            : kind === "h"
+              ? "h"
+              : "mc";
   const dragCast = matched && blade === "drag";
   const needSkill = Boolean(round?.requiresSkill) && blade !== round?.blade;
   const written = parseFormula(mText);
